@@ -10,6 +10,8 @@
 
 > **2026年11月25日：** 実装の最新版は [`hida_v2_2/`](hida_v2_2/) です（[何が変わったか](hida_v2_2/CHANGELOG_v2_2.md)）。主導層の決め方を変え、L1（身体）を主導層の候補から外しました。この README の以下の説明と出力例は v2.1（`hida_v2_1/`）のものです。v2.1 のフォルダと論文はそのまま残してあります。
 
+> **2026年12月9日：** 実装の最新版は [`hida_v2_3/`](hida_v2_3/) になりました（[何が変わったか](hida_v2_3/CHANGELOG_v2_3.md)）。フェーズ17で分かったことを本体に入れ、危険に関わる不快（恐怖）を変化ではなく強さで数え、慣れないようにしました。v2.2 のフォルダはそのまま残してあります。
+
 > **2026年11月26日：** フェーズ16（ロボット制御用のコード）に v2.2 の同期判定を載せた試作を [`hida_phase17/`](hida_phase17/) に置きました。主導の判定が動きに返るようにし、人にぶつからずに物を持ってくる場面を確かめています。実機は使っておらず、コードの中に作った平面の世界で動かしています。（11月28日に言い直し）
 
 📚 **[論文 v2.1](hida_v2_1/HIDA_theory_paper_v2_1.md)** | [論文 v2.0（過去の版）](docs/theory/HIDA_theory_paper_v2_0.md) | **[AI向け仕様書](docs/theory/spec_v2.md)**
@@ -198,7 +200,9 @@ python experiments/02_phases/phase5_consciousness.py --compare
 
 | ファイル | 内容 |
 |---|---|
-| `hida_v2_2/hida_unified_v2_2.py` | **v2.2 の本体（最新）** |
+| `hida_v2_3/hida_unified_v2_3.py` | **v2.3 の本体（最新）** |
+| `hida_v2_2/hida_unified_v2_2.py` | v2.2 の本体 |
+| `hida_phase17/hida_phase17.py` | フェーズ17（ロボット制御用のコードに同期判定を載せた試作。実機なし） |
 | `hida_v2_1/hida_unified_v2.py` | v2.1 の本体（論文 v2.1 に対応） |
 | `experiments/02_phases/phase1_minimal.py` | 最小構成での動作確認 |
 | `experiments/02_phases/phase2_qualia_expansion.py` | クオリア数を増やした場合の閾値変化 |
