@@ -23,9 +23,16 @@ v2.2 の本体（hida_v2_2/hida_unified_v2_2.py）は変更せずに残してあ
 
 2つのスイッチを両方 False にすると、v2.2 と同じ結果になる。
 
+[追加: 強さのまま見る版（SyncStateGraded、試作）]
+  主導と同期を、あり／なしで切らずに強さのまま見る。盛り上がりが少しでもあれば
+  いちばん盛り上がった層を主導層とし、同期スコアを段階（はっきり／弱い／かすか／なし）
+  で読む。集中（主導が1つの層に偏る度合い）は別の軸として出す。
+  HIDA は既定では SyncState を使う。graded_probe.py で比べる。
+
 v2.3 追加の初期DNA（仮の値。決め直す対象）:
 - THREAT_KEYS（危険に関わる不快として扱うクオリア）
 - DANGER_BY_LEVEL, DANGER_NO_HABITUATION
+- SyncStateGraded.MIN_PROMINENCE、SYNC_LEVELS、FOCUS_WINDOW（強さのまま見る版）
 
 ──────── 以下は v2.2 までの記録 ────────
 
@@ -1432,6 +1439,74 @@ class SyncStateOn(SyncState):
                 if k != self.sync_type:
                     self.entrain_gain[k] = boost
         return result
+
+
+class SyncStateGraded(SyncState):
+    """主導と同期を、あり／なしで切らずに強さのまま見る版（v2.3 で追加。試作）
+
+    既定の SyncState は、盛り上がりが 0.30 以上の層だけを主導層とし、
+    届かなければ「主導なし」とする。ここでは、盛り上がりが少しでもあれば
+    （MIN_PROMINENCE より大きければ）、いちばん盛り上がった層を主導層とし、
+    盛り上がりの大きさをそのまま主導の強さにする。弱い主導は、同期スコアも小さくなる。
+
+    同期スコアは sync_level_name() で段階の名前にして読む。
+    フェーズ17（hida_phase17/）の「強さのまま見る版」と同じ決め方。
+    HIDA は既定では SyncState を使う。使うとき: agent.l5 = SyncStateGraded()
+    """
+    MIN_PROMINENCE = 0.02
+
+    def _detect_leader(self, activities):
+        prominence = {k: activities[k] - self._base[k] for k in activities}
+        self.last_prominence = dict(prominence)
+        for k, v in activities.items():
+            self._base[k] = (1 - self.BASE_ALPHA) * self._base[k] + self.BASE_ALPHA * v
+        # 危険に関わる不快は「いつもの水準」に含めない（慣れない）
+        if self.DANGER_NO_HABITUATION:
+            self._base['L2'] = max(0.0, self._base['L2'] - self.BASE_ALPHA * self._danger_norm)
+        candidates = {k: v for k, v in prominence.items()
+                      if k in self.LEADER_CANDIDATES and v > self.MIN_PROMINENCE}
+        if not candidates:
+            return None, 0.0
+        leader = max(candidates, key=candidates.get)
+        return leader, self._clip01(candidates[leader])
+
+
+# 同期の強さの段階（仮の値。フェーズ17と同じ区切り）
+SYNC_LEVELS = ((0.30, "はっきり"), (0.15, "弱い"), (0.05, "かすか"), (0.0, "なし"))
+FOCUS_WINDOW = 5   # 集中を見る幅（直近のステップ数。仮の値）
+
+
+def sync_level_name(score: float, on: bool = False) -> str:
+    """同期スコアを段階の名前にする。同期ONのあいだは「はっきり」とする。
+
+    同期ONは、一度入ると OFF の閾値を下回るまで続く。そのあいだは、
+    スコアが 0.30 を少し下回っていても「はっきり」と呼ぶ。
+    """
+    if on:
+        return "はっきり"
+    for limit, name in SYNC_LEVELS:
+        if score >= limit:
+            return name
+    return "なし"
+
+
+def focus_of(records: List[Dict], i: int) -> Tuple[Optional[str], float, float]:
+    """直近 FOCUS_WINDOW ステップで、主導の強さが1つの層に偏っている度合い（集中）。
+
+    records は、各ステップの {'leader': 主導層または None, 'strength': 主導の強さ} の並び。
+    返り値: (いちばん多い層, その層が占める割合, 期間中の主導の強さの平均)
+    割合が 1.0 なら1つの層だけが主導していた。3層で等分なら 0.33。
+    """
+    window = records[max(0, i - FOCUS_WINDOW + 1): i + 1]
+    total = {}
+    for r in window:
+        if r['leader']:
+            total[r['leader']] = total.get(r['leader'], 0.0) + r['strength']
+    s = sum(total.values())
+    if s <= 0:
+        return None, 0.0, 0.0
+    top = max(total, key=total.get)
+    return top, total[top] / s, s / len(window)
 
 
 # ==========================================
