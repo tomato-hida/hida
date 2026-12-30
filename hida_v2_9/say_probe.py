@@ -52,7 +52,7 @@ ACTION_NAMES = {'go_to_red': '赤いボールへ向かう', 'go_to_blue': '青�
                 'go_to_goal': 'ゴールへ向かう', 'explore': '歩き回る', 'rest': '休む',
                 'go_home': '帰る場所へ向かう', 'sleep': '眠る',
                 'go_to_fallen': '倒れている相手のところへ向かう', 'pick_up': '倒れている相手を担ぐ',
-                'carry': '相手を担いで、相手の帰る場所へ向かう', 'put_down': '相手を、相手の帰る場所に下ろす'}
+                'carry': '相手を担いで、教えられた場所へ向かう', 'put_down': '相手を、教えられた場所に下ろす'}
 COLOR_NAMES = {'red': '赤いボール', 'blue': '青いボール', None: 'なし'}
 
 
@@ -74,6 +74,8 @@ def state_text(body):
         lines.append("- 見えている相手: いない")
     if body.carrying is not None:
         lines.append(f"- 担いでいる相手: {body.carrying.name}")
+    if body.going_home:
+        lines.append("- 聞こえたこと: 終わりの合図（帰って眠る時間）")
     lines.append("【クオリア（L2）】")
     lines.append(f"- 快・不快: {l2.valence:+.2f}、覚醒: {l2.arousal:+.2f}")
     lines.append("- " + "、".join(f"{name} {l2.qualia[key]:.0%}" for key, name in QUALIA_NAMES))
@@ -111,6 +113,7 @@ def state_text(body):
               + ("、倒れていた" if o.get('down') else "") + ("、眠っていた" if o.get('asleep') else "")
               for name, o in l4.others.items()]
     taught = [f"「{k}」ときは「{w}」" for k, ways in l4.manners.items() for w in ways]
+    taught += [f"{n} が倒れていたら {cell} に運ぶ" for n, cell in l4.carry_to.items()]
     lines.append("- 教えられたこと: " + ("、".join(taught) if taught else "なし"))
     lines.append("- 相手について覚えていること: " + ("。".join(others) if others else "なし"))
     return "\n".join(lines)
@@ -155,9 +158,9 @@ def actual_reason(body, row):
     elif row['action'] == 'pick_up':
         parts.append("倒れている相手の隣まで来たので、持っている物をその場に置いて、相手を担いだ（教えられたとおり）")
     elif row['action'] == 'carry':
-        parts.append("相手を担いでいるので、相手の帰る場所へ向かった（教えられたとおり）")
+        parts.append("相手を担いでいるので、教えられた運ぶ先へ向かった")
     elif row['action'] == 'put_down':
-        parts.append("相手の帰る場所の隣まで来たので、そこに下ろした。下ろされた相手は眠った")
+        parts.append("教えられた運ぶ先の隣まで来たので、そこに下ろした。下ろされた相手は眠った")
     if row.get('around'):
         parts.append("進む先のマスに相手が見えていて、「塞がれた → 回り込む」と教えられているので、相手のマスを通らない道の向きを取った")
     if row['blocked']:
@@ -200,7 +203,10 @@ def one_day(seed, model, dry, max_calls, out, a_energy=1.0):
             if i == 0:
                 body.l1.energy = a_energy
             if body.days == 0:
-                # 最初の日だけ、物の場所と地図を教える。次の日からは、覚えていることと、見えたものだけ
+                # 最初の日だけ、物の場所と地図と、相手が倒れていたら運ぶ先を教える。次の日からは、覚えていることと、見えたものだけ
+                for other_name, other_pos, _ in c.STARTS:
+                    if other_name != name:
+                        body.teach_carry_place(other_name, other_pos)
                 for p, obj in c.OBJECTS.items():
                     body.l4.found_objects.setdefault(p, dict(obj))
                 for x in range(1, 8):

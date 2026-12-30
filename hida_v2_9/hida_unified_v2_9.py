@@ -36,7 +36,9 @@ v2.8 の本体（hida_v2_8/hida_unified_v2_8.py）は変更せずに残してあ
   隣まで行ったら、持っている物をその場に置いて、相手を担ぐ（pick_up）。
   相手の帰る場所へ運び（carry）、隣まで行ったら、そこに下ろす（put_down）。下ろされた本体は、そこで眠る。
   担いでいるあいだは、1歩ごとのエネルギーの消費が増える（CARRY_COST）。
-  相手の帰る場所は、世界から分かるものとしている（名札に書いてある、という扱い）。
+  運ぶ先は、最初に教える（agent.teach_carry_place(相手の名前, マス)。「倒れていたら、ここに運ぶんだよ」）。
+  L4 に覚える（agent.l4.carry_to）。眠るときに map.json に書く。世界から読み取ってはいない。
+  運ぶ先を教えられていない相手は、倒れているのを見ても、運ばない。
   誰にも見つけられなかった本体は、倒れたまま。眠れないので、その日の経験は残らない。
 
 v2.9 追加の初期DNA（仮の値。決め直す対象）:
@@ -892,6 +894,7 @@ class L4Memory:
         self.others = {}            # v2.8: ほかの本体。名前 -> {'pos': 最後に見た位置, 'holding': 持っていた物}
         self.day = []               # v2.8: 起きているあいだの出来事 [(結果, [(場面, やり方), ...])]。眠るときに振り返る
         self.manners = {}           # v2.9: 教えられたこと。{場面: {やり方: [値, 回数]}}
+        self.carry_to = {}          # v2.9: 教えられた、運ぶ先。{相手の名前: マス}
 
         self.internal_map = {}      # (x,y) -> cell_type
         self.found_objects = {}     # (x,y) -> object_info
@@ -2204,6 +2207,10 @@ class HIDA:
         return {'塞がれた': {'回り込む': [v, 1]},
                 '相手が倒れている': {'運ぶ': [v, 1]}}
 
+    def teach_carry_place(self, name: str, cell):
+        """教える: 「name が倒れていたら、ここ（cell）に運ぶんだよ」"""
+        self.l4.carry_to[name] = tuple(cell)
+    
     def _knows(self, situation: str, way: str) -> bool:
         """その場面で、そのやり方を（良いものとして）覚えているか"""
         entry = self.l4.manners.get(situation, {}).get(way)
@@ -2229,7 +2236,7 @@ class HIDA:
         """運ぶ: 倒れている相手を見つけたら、帰る場所まで運んで下ろす。することが無ければ、もとの行動を返す"""
         me = tuple(self.l1.position)
         if self.carrying is not None:
-            home = tuple(self.carrying.home)
+            home = tuple(self.l4.carry_to[self.carrying.name])    # 教えられた、運ぶ先
             if me == home or self._adjacent(me, home):
                 if me != home and world.get_body_at(home[0], home[1], self.l1) is None:
                     return 'put_down', {'target': home}
@@ -2240,13 +2247,14 @@ class HIDA:
         for name, info in self.l4.others.items():
             if not info.get('down') or info.get('asleep'):
                 continue
+            if name not in self.l4.carry_to:
+                continue                  # どこへ運ぶかを教えられていない。運ばない
             body = world.get_body(name)
             pos = tuple(info['pos'])
             if self._adjacent(me, pos):
                 # 隣まで来た。そこに倒れているのを確かめてから、担ぐ
                 there = world.get_body_at(pos[0], pos[1], self.l1)
-                if there and there['name'] == name and there.get('down') and body is not None \
-                        and getattr(body, 'home', None) is not None:
+                if there and there['name'] == name and there.get('down') and body is not None:
                     return 'pick_up', {'target': pos, 'who': name}
                 info['down'] = False      # もう、そこには倒れていなかった
                 continue
@@ -2300,6 +2308,8 @@ class HIDA:
             for k, obj in data.get('objects', {}).items():
                 x, y = k.split(',')
                 self.l4.found_objects[(int(x), int(y))] = obj
+            for name, cell in data.get('carry_to', {}).items():     # v2.9: 教えられた、運ぶ先
+                self.l4.carry_to[name] = tuple(cell)
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -2366,7 +2376,8 @@ class HIDA:
                     json.dump(self.l4.manners, f, ensure_ascii=False, indent=2)
                 with open(self._path("map.json"), 'w', encoding='utf-8') as f:
                     json.dump({'cells': {f"{x},{y}": c for (x, y), c in self.l4.internal_map.items()},
-                               'objects': {f"{x},{y}": o for (x, y), o in self.l4.found_objects.items()}},
+                               'objects': {f"{x},{y}": o for (x, y), o in self.l4.found_objects.items()},
+                               'carry_to': {n: list(c) for n, c in self.l4.carry_to.items()}},
                               f, ensure_ascii=False, indent=2)
             except Exception as e:
                 print(f"  [眠り] 記憶を書けなかった: {e}")
@@ -2744,14 +2755,15 @@ class HIDA:
             # v2.9: 担いでいる相手を、帰る場所に下ろす。下ろされた本体は、そこで眠る
             body = self.carrying
             if body is not None:
-                body.l1.position = list(body.home)
+                place = self.l4.carry_to[body.name]
+                body.l1.position = list(place)
                 body.carried_by = None
                 self.carrying = None
                 self.carried_count += 1
                 self.l1._consume_energy(0.01)
                 body.sleep()
                 if body.name in self.l4.others:
-                    self.l4.others[body.name].update({'pos': tuple(body.home), 'down': False, 'asleep': True})
+                    self.l4.others[body.name].update({'pos': tuple(place), 'down': False, 'asleep': True})
             return None
 
         target = details.get('target')

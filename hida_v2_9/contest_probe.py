@@ -60,6 +60,12 @@ def make(seed, memory_dirs=None, energy=1.0, entrain_k=0.0, give=True):
                         body.l4.internal_map.setdefault((x, y), world.get_cell(x, y))
             world.add_body(body)
             bodies.append(body)
+        if give:
+            # 教える: 相手が倒れていたら、どこへ運ぶか（相手の帰る場所）
+            for body in bodies:
+                for other in bodies:
+                    if other is not body:
+                        body.teach_carry_place(other.name, other.home)
     return world, bodies
 
 

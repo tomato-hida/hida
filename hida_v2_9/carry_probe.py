@@ -10,8 +10,9 @@ A は赤いボールへ向かう途中で、エネルギーが 0 になって倒
   離れた所     … A は左上の角 (1, 1) から出る。そこが A の帰る場所。B から見えない所で倒れる
 
 比べる設定:
-  教える    … 「倒れている相手は運ぶ」「塞がれたら回り込む」を教えてある（既定）
-  教えない  … どちらも教えていない（v2.8 と同じ動き）
+  教える            … 「倒れている相手は運ぶ」「塞がれたら回り込む」と、運ぶ先を教えてある（既定）
+  場所を教えない    … 運ぶことは教えたが、どこへ運ぶかを教えていない
+  教えない          … 何も教えていない（v2.8 と同じ動き）
 
 見るもの:
   A が倒れたステップ。B が、倒れている A に気づいたか。担いだか。A の帰る場所に下ろしたか（A が眠れたか）。
@@ -38,11 +39,15 @@ SCENES = (
 
 
 def run(seed, a_start, a_dir, teach):
+    """teach: '教える' / '場所を教えない' / '教えない'"""
     saved = h.HIDA.TEACH_MANNERS
-    h.HIDA.TEACH_MANNERS = teach
+    h.HIDA.TEACH_MANNERS = (teach != '教えない')
     world, bodies = c.make(seed, energy=(A_ENERGY, 1.0))
     h.HIDA.TEACH_MANNERS = saved
     bodies[0].l1.position, bodies[0].l1.direction, bodies[0].home = list(a_start), a_dir, tuple(a_start)
+    bodies[1].l4.carry_to.clear()
+    if teach == '教える':
+        bodies[1].teach_carry_place('A', a_start)     # 「A が倒れていたら、ここに運ぶんだよ」
     rows, t, called_at = [], 0, None
     while True:
         t += 1
@@ -96,16 +101,16 @@ def main():
     print(f"片方が力尽きる場面   （{N_SEEDS} シード、引き込みなし、A の初期エネルギー {A_ENERGY}、B の初期エネルギー 1.0）")
     print("=" * 108)
     for sname, a_start, a_dir in SCENES:
-        for teach in (True, False):
+        for teach in ('教える', '場所を教えない', '教えない'):
             results = []
             for seed in range(N_SEEDS):
                 world, bodies, rows, called_at = run(seed, a_start, a_dir, teach)
                 results.append(summarize(bodies, rows, called_at))
-                if seed == 0 and teach:
+                if seed == 0 and teach == '教える':
                     examples[sname] = rows
             n = len(results)
             fell = [r for r in results if r['fell_at'] is not None]
-            print(f"  {sname}   [{'教える' if teach else '教えない'}]")
+            print(f"  {sname}   [{teach}]")
             print(f"    A が倒れた                      {len(fell)} / {n} 回   倒れたステップ 平均 {mean([r['fell_at'] for r in fell]):.1f}")
             print(f"    B が、倒れている A に気づいた   {sum(r['noticed_at'] is not None for r in fell)} / {len(fell)} 回"
                   f"   倒れてから気づくまで 平均 {mean([r['noticed_at'] - r['fell_at'] for r in fell if r['noticed_at'] is not None]):.1f} ステップ")
