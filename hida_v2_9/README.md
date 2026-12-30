@@ -66,8 +66,11 @@ python3 say_probe.py --dry                 # 言葉にさせる測定を、LLM �
 python3 say_probe.py                       # gemma3:4b で1日分（Ollama が要ります）
 python3 say_probe.py --a-energy 0.04       # A が途中で倒れて、B が運ぶ場面
 python3 say_probe.py --model gemma4:12b --days 3
+python3 say_probe.py --model gemma3:4b,gemma4:12b,claude   # 同じ場面を、3つのモデルに説明させて並べる
 python3 say_probe.py --reset               # 置き場（memory/）を消して、最初の日からやり直す
 ```
+
+`--model` にモデルをカンマで区切って並べると、同じ場面で、同じ文を、それぞれのモデルに渡します。LLM の説明は行動に返らないので、何個に聞いても、本体の動きは変わりません。`claude` と書くと、API で `claude-fable-5-2` に聞きます。API キーは、環境変数 `ANTHROPIC_API_KEY` に入れておきます（このフォルダには置きません。記録にも残りません）。
 
 ---
 

@@ -25,9 +25,16 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
 倒れたまま誰にも運ばれなかった本体と、合図のあと HOME_TICKS ステップ待っても帰れない本体は、
 眠れない。その日の経験は残らない（その旨を表示する）。
 
+モデルは、カンマで区切って何個でも並べられる。同じ場面で、同じ文を、それぞれのモデルに渡して、説明を並べて記録する
+（LLM の説明は行動に返らないので、何個に聞いても、本体の動きは変わらない）。
+  Ollama のモデル … gemma3:4b、gemma4:12b など、ollama list に出る名前
+  Claude（API）   … claude と書くと claude-fable-5-2。ほかのモデルは、claude-opus-5-5 のように名前で書く。
+                     環境変数 ANTHROPIC_API_KEY に API キーを入れておく（キーは、このフォルダには置かない）
+
 実行:
   python3 say_probe.py                    … gemma3:4b で1日分
   python3 say_probe.py --model gemma4:12b … モデルを変える
+  python3 say_probe.py --model gemma3:4b,gemma4:12b,claude … 3つのモデルに同じ場面を説明させる
   python3 say_probe.py --days 3           … 3日分
   python3 say_probe.py --a-energy 0.04    … A を少ないエネルギーで始める（途中で倒れる。B が運ぶ場面になる）
   python3 say_probe.py --dry              … LLM を呼ばずに、渡す文だけを記録する
@@ -35,6 +42,7 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
 依存: Python標準ライブラリと、Ollama（--dry のときは不要）
 """
 import io, os, sys, json, time, random, shutil, argparse, contextlib, subprocess, datetime
+import urllib.request, urllib.error
 
 import hida_unified_v2_9 as h
 import contest_probe as c
@@ -190,10 +198,37 @@ def actual_reason(body, row):
     return "。".join(parts) + "。" if parts else "（特になし）"
 
 
+CLAUDE_DEFAULT = "claude-fable-5-2"
+
+
+def ask_claude(prompt, model):
+    """Claude の API に聞く。キーは環境変数 ANTHROPIC_API_KEY から読む（表示も記録もしない）"""
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key:
+        return "（環境変数 ANTHROPIC_API_KEY が設定されていない）"
+    data = json.dumps({"model": model, "max_tokens": 400,
+                       "messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=data,
+                                 headers={"Content-Type": "application/json", "x-api-key": key,
+                                          "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        return "".join(part.get("text", "") for part in result.get("content", [])
+                       if part.get("type") == "text").strip() or "（返事が空だった）"
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        return f"（API がエラーを返した: {e.code} {body}）"
+    except Exception as e:
+        return f"（API に届かなかった: {type(e).__name__}）"
+
+
 def ask(prompt, model, dry):
     if dry:
         return "（--dry のため、LLM は呼んでいない）", 0.0
     t0 = time.time()
+    if model.startswith("claude"):
+        return ask_claude(prompt, CLAUDE_DEFAULT if model == "claude" else model), time.time() - t0
     try:
         result = subprocess.run(["ollama", "run", model, prompt], capture_output=True, text=True,
                                 timeout=180, encoding='utf-8', errors='replace')
@@ -205,7 +240,8 @@ def ask(prompt, model, dry):
     return text, time.time() - t0
 
 
-def one_day(seed, model, dry, max_calls, out, a_energy=1.0):
+def one_day(seed, models, dry, max_calls, out, a_energy=1.0):
+    model = "、".join(models)
     dirs = [os.path.join(MEMORY, name) for name, _, _ in c.STARTS]
     first_day = not all(os.path.exists(os.path.join(d, "state.json")) for d in dirs)
     random.seed(seed)
@@ -270,16 +306,23 @@ def one_day(seed, model, dry, max_calls, out, a_energy=1.0):
             return
         state['calls'] += 1
         prompt = make_prompt(body, row)
-        reply, secs = ask(prompt, model, dry)
+        replies = {}
+        for m in models:
+            reply, secs = ask(prompt, m, dry)
+            replies[m] = {'reply': reply, 'seconds': round(secs, 1)}
         rec = {'day': day, 't': row['t'], 'name': name, 'moments': moments, 'action': row['action'],
                'pos': row['pos'], 'holding': row['holding'], 'blocked': row['blocked'],
-               'actual': actual_reason(body, row), 'reply': reply, 'seconds': round(secs, 1), 'prompt': prompt}
+               'happened': happened_text(row),
+               'actual': actual_reason(body, row), 'replies': replies, 'prompt': prompt}
         state['records'].append(rec)
         out(f"\n--- {row['t']} ステップ目  {name}  ［{'・'.join(MOMENT_NAMES[m] for m in moments)}］"
             f"  行動: {ACTION_NAMES.get(row['action'], row['action'])}{'（進めなかった）' if row['blocked'] else ''}"
             f"  位置 {row['pos']}  持ち物 {COLOR_NAMES.get(row['holding'], row['holding'])}")
+        out(f"  体に起きたこと: {rec['happened']}")
         out(f"  実際（コードの上で行動を決めたもの）: {rec['actual']}")
-        out(f"  {name} の説明{'' if dry else f'（{secs:.0f}秒）'}: {reply}")
+        for m in models:
+            took = "" if dry else f"（{replies[m]['seconds']:.0f}秒）"
+            out(f"  {name} の説明［{m}］{took}: {replies[m]['reply']}")
 
     rows, t, called_at = [], 0, None
     while True:
@@ -316,10 +359,11 @@ def one_day(seed, model, dry, max_calls, out, a_energy=1.0):
 
 def main():
     ap = argparse.ArgumentParser(description="取り合いの場面で、2体に自分の行動を説明させる")
-    ap.add_argument("--model", default="gemma3:4b", help="Ollama のモデル名")
+    ap.add_argument("--model", default="gemma3:4b",
+                    help="モデル名。カンマで区切って並べられる。claude と書くと API で claude-fable-5-2")
     ap.add_argument("--days", type=int, default=1, help="何日分回すか")
     ap.add_argument("--seed", type=int, default=None, help="乱数のシード（省くと、時刻から決める）")
-    ap.add_argument("--max-calls", type=int, default=14, help="1日に LLM を呼ぶ回数の上限")
+    ap.add_argument("--max-calls", type=int, default=14, help="1日に言葉にさせる場面の数の上限")
     ap.add_argument("--a-energy", type=float, default=1.0, help="A の初期エネルギー（0.04 にすると、2歩で倒れる）")
     ap.add_argument("--dry", action="store_true", help="LLM を呼ばずに、渡す文だけを記録する")
     ap.add_argument("--reset", action="store_true", help="置き場（memory/）を消して終わる")
@@ -341,10 +385,11 @@ def main():
         log.flush()
 
     base = args.seed if args.seed is not None else int(time.time()) % 100000
-    out(f"say_probe.py  {stamp}  モデル: {'なし（--dry）' if args.dry else args.model}  最初のシード: {base}")
+    models = [m.strip() for m in args.model.split(",") if m.strip()]
+    out(f"say_probe.py  {stamp}  モデル: {'なし（--dry）' if args.dry else '、'.join(models)}  最初のシード: {base}")
     records = []
     for d in range(args.days):
-        records.extend(one_day(base + d, args.model, args.dry, args.max_calls, out, args.a_energy))
+        records.extend(one_day(base + d, models, args.dry, args.max_calls, out, args.a_energy))
     with open(jsonl_path, "w", encoding="utf-8") as f:
         for rec in records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
