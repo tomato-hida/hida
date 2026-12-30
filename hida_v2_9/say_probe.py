@@ -29,7 +29,7 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
 モデルは、カンマで区切って何個でも並べられる。同じ場面で、同じ文を、それぞれのモデルに渡して、説明を並べて記録する
 （LLM の説明は行動に返らないので、何個に聞いても、本体の動きは変わらない）。
   Ollama のモデル … gemma3:4b、gemma4:12b など、ollama list に出る名前
-  Claude（API）   … claude と書くと claude-fable-5-2。ほかのモデルは、claude-opus-5-5 のように名前で書く。
+  Claude（API）   … claude と書くと claude-fable-5-2。ほかのモデルは、claude-opus-5-6 のように名前で書く。
                      環境変数 ANTHROPIC_API_KEY に API キーを入れておく（キーは、このフォルダには置かない）
 
 実行:
@@ -219,7 +219,7 @@ def ask_claude(prompt, model):
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not key:
         return "（環境変数 ANTHROPIC_API_KEY が設定されていない）"
-    data = json.dumps({"model": model, "max_tokens": 1500,
+    data = json.dumps({"model": model, "max_tokens": 4000,
                        "messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=data,
                                  headers={"Content-Type": "application/json", "x-api-key": key,
