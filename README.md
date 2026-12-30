@@ -208,7 +208,8 @@ python experiments/02_phases/phase5_consciousness.py --compare
 
 | ファイル | 内容 |
 |---|---|
-| `hida_v2_7/hida_unified_v2_7.py` | **v2.7 の本体（最新）** |
+| `hida_v2_8/hida_unified_v2_8.py` | **v2.8 の本体（最新）** |
+| `hida_v2_7/hida_unified_v2_7.py` | v2.7 の本体 |
 | `hida_v2_6/hida_unified_v2_6.py` | v2.6 の本体 |
 | `hida_v2_5/hida_unified_v2_5.py` | v2.5 の本体 |
 | `hida_v2_4/hida_unified_v2_4.py` | v2.4 の本体 |
