@@ -219,7 +219,7 @@ def ask_claude(prompt, model):
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not key:
         return "（環境変数 ANTHROPIC_API_KEY が設定されていない）"
-    data = json.dumps({"model": model, "max_tokens": 400,
+    data = json.dumps({"model": model, "max_tokens": 1500,
                        "messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=data,
                                  headers={"Content-Type": "application/json", "x-api-key": key,
@@ -227,8 +227,13 @@ def ask_claude(prompt, model):
     try:
         with urllib.request.urlopen(req, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
-        return "".join(part.get("text", "") for part in result.get("content", [])
-                       if part.get("type") == "text").strip() or "（返事が空だった）"
+        text = "".join(part.get("text", "") for part in result.get("content", [])
+                       if part.get("type") == "text").strip()
+        if text:
+            return text
+        # 文章が入っていなかった。止まった理由と、返ってきた中身の種類を残す
+        kinds = "、".join(str(part.get("type")) for part in result.get("content", [])) or "なし"
+        return f"（返事に文章が無かった。止まった理由: {result.get('stop_reason')}、中身の種類: {kinds}）"
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")[:300]
         return f"（API がエラーを返した: {e.code} {body}）"
