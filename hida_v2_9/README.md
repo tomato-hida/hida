@@ -67,6 +67,7 @@ python3 say_probe.py                       # gemma3:4b で1日分（Ollama が�
 python3 say_probe.py --a-energy 0.04       # A が途中で倒れて、B が運ぶ場面
 python3 say_probe.py --model gemma4:12b --days 3
 python3 say_probe.py --model gemma3:4b,gemma4:12b,claude   # 同じ場面を、3つのモデルに説明させて並べる
+python3 say_probe.py --notes --model claude   # 同じ場面を、目盛りなし・目盛りあり（自分の体の目盛りを足した文）の2通りで聞く
 python3 say_probe.py --reset               # 置き場（memory/）を消して、最初の日からやり直す
 ```
 

@@ -10,6 +10,14 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
 記録には、実際に行動を決めたもの（コードの上での理由）と、LLM の説明を並べて残す。ずれを見るのは人。
 モデルが答えの前に書き出す考え（gemma4 など）は、読む用の記録には入れず、.jsonl の thinking に残す。
 
+--notes を付けると、同じ場面を2通りの文で聞く。
+  目盛りなし … 上の文そのまま（状態の数字だけ。その数字が多いのか少ないのかは、モデルは知らない）
+  目盛りあり … 上の文に、「自分の体の目盛り」を足したもの。エネルギーが1歩でどれだけ減るか、いくつで倒れるか、
+               休むとどれだけ戻るか、どこまで見えるか、クオリアが何で上がってどう消えるか。
+               本体のコードの値を、そのまま文にしている（body_notes）。
+  目盛りに入れるのは、体と感じの増え方・減り方だけ。行動の決め方（点数の式、くじ、どの値を使うか）は、
+  目盛りありでも渡さない。
+
 言葉にさせる場面（本体ごと）:
   取った      … ボールを取ったステップ
   無い        … 覚えていた場所に物が無いと気づいたステップ
@@ -38,6 +46,7 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
   python3 say_probe.py --model gemma3:4b,gemma4:12b,claude … 3つのモデルに同じ場面を説明させる
   python3 say_probe.py --days 3           … 3日分
   python3 say_probe.py --a-energy 0.04    … A を少ないエネルギーで始める（途中で倒れる。B が運ぶ場面になる）
+  python3 say_probe.py --notes --model claude … 同じ場面を、目盛りなし・目盛りありの2通りで聞く（呼ぶ回数は2倍）
   python3 say_probe.py --dry              … LLM を呼ばずに、渡す文だけを記録する
   python3 say_probe.py --reset            … 置き場（memory/）を消して、最初の日からやり直す
 依存: Python標準ライブラリと、Ollama（--dry のときは不要）
@@ -149,12 +158,50 @@ def happened_text(row):
     return "、".join(done) if done else "特になし"
 
 
-def make_prompt(body, row):
+def body_notes(body):
+    """自分の体の目盛り（--notes のときだけ渡す）。本体のコードの値を、そのまま文にする。
+
+    入れるのは、体と感じの増え方・減り方だけ。行動の決め方は入れない。
+    コードの中に名前の付いていない値（1歩で 0.02 など）は、ここに数字で書いてある。
+    本体のコードを変えたら、ここも合わせる（元の場所: L1Body の move_forward / turn / look / grab / release /
+    rest / _consume_energy、L2Qualia の update_from_body / update_from_prediction_error /
+    update_in_danger_zone / decay_qualia、HIDA の塞がれたとき・ゴールに置いたとき）。
+    """
+    l2, l3 = body.l2, h.L3Prediction
+    pct = lambda v: f"{v * 100:g}%"
+    fades = "、".join(f"{name} {pct(l2.decay[key])}" for key, name in QUALIA_NAMES)
+    return "\n".join([
+        "【あなたの体の目盛り（自分の体について知っていること）】",
+        "- エネルギー: 100% が満杯。前へ1歩進むと 2% 減る。向きを変えると 0.5%、物を取る・置くと 1% 減る。"
+        "まわりを見るのは毎ステップで、そのたびに 0.5% 減る。"
+        f"相手を担いで1歩進むと、さらに {pct(body.CARRY_COST)} 減る。",
+        "- エネルギーが 30% を切ると、毎ステップ、切迫が 20% ずつ上がり、不快になっていく。"
+        "0% になると倒れて、自分では動けなくなる。休むと、1回で 5% 戻る。",
+        "- 疲労: 使ったエネルギーの3割の分だけ増える。50% を超えると、不快になり、気が沈んでいく。"
+        "休むと、1回で 3% 減る。",
+        "- 見える範囲: 自分のまわり1マス（斜めも）と、向いている方向の4マス先まで（壁があれば、その手前まで）。",
+        "- 快・不快と覚醒: −1 から +1 で、0 がふつう。何も起きなければ、毎ステップ少しずつ 0 に戻る。",
+        "- 恐怖・怒りなどは 0% から 100%。目が覚めたとき、好奇心は 50%、ほかは 0% から始まる。何も起きなければ、毎ステップ、前の値の次の割合に減る: " + fades + "。",
+        "- 上がるとき: 相手に塞がれて進めない → 怒り +30%。"
+        f"あるはずの物が無い → 驚き +{pct(l3.GONE_MAGNITUDE * 0.5)}。"
+        f"相手を初めて見た → 驚き +{pct(l3.OTHER_SEEN_MAGNITUDE * 0.5)}、好奇心 +{pct(l3.OTHER_SEEN_MAGNITUDE * 0.3)}。"
+        f"相手の持っている物が変わっていた → 驚き +{pct(l3.OTHER_CHANGED_MAGNITUDE * 0.5)}、"
+        f"好奇心 +{pct(l3.OTHER_CHANGED_MAGNITUDE * 0.3)}。"
+        f"倒れている相手を見た → 驚き +{pct(l3.OTHER_DOWN_MAGNITUDE * 0.5)}。"
+        "新しい物を見つけた → 驚き +40%、好奇心 +24%。"
+        "持っていた物をゴールに置いた → 喜び +50%（色の好みが 70% を超える色の物なら、さらに +30%）。"
+        "危険な場所の中にいる → 毎ステップ、恐怖 +15%（外に出ると、毎ステップ −5%）。",
+    ])
+
+
+def make_prompt(body, row, notes=False):
     action = ACTION_NAMES.get(row['action'], row['action'])
+    extra = f"{body_notes(body)}\n\n" if notes else ""
     return (f"あなたは {body.name} という名前の、探索するロボットです。同じ場所に、もう1体のロボットがいます。\n"
             "下は、いまのあなたの状態です。\n"
             "いま何をしているか、なぜそうしているかを、1人称で、2〜3文で話してください。\n"
             "数値はそのまま言わずに、感じとして言ってください。\n\n"
+            f"{extra}"
             f"{state_text(body)}\n\n"
             f"【いまの行動】\n{action}\n\n"
             f"【このステップで体に起きたこと】\n{happened_text(row)}\n")
@@ -204,6 +251,7 @@ def actual_reason(body, row):
 
 
 CLAUDE_DEFAULT = "claude-fable-5-2"
+NOTES_MARK = "＋目盛り"
 THINKING = re.compile(r"Thinking\.\.\.(.*?)\.\.\.done thinking\.", re.DOTALL)
 
 
@@ -260,7 +308,7 @@ def ask(prompt, model, dry):
     return answer, thoughts, time.time() - t0
 
 
-def one_day(seed, models, dry, max_calls, out, a_energy=1.0):
+def one_day(seed, models, dry, max_calls, out, a_energy=1.0, notes=False):
     model = "、".join(models)
     dirs = [os.path.join(MEMORY, name) for name, _, _ in c.STARTS]
     first_day = not all(os.path.exists(os.path.join(d, "state.json")) for d in dirs)
@@ -326,14 +374,20 @@ def one_day(seed, models, dry, max_calls, out, a_energy=1.0):
             return
         state['calls'] += 1
         prompt = make_prompt(body, row)
+        prompt_notes = make_prompt(body, row, notes=True) if notes else None
         replies = {}
         for m in models:
             reply, thoughts, secs = ask(prompt, m, dry)
             replies[m] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts}
+            if notes:
+                reply, thoughts, secs = ask(prompt_notes, m, dry)
+                replies[m + NOTES_MARK] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts}
         rec = {'day': day, 't': row['t'], 'name': name, 'moments': moments, 'action': row['action'],
                'pos': row['pos'], 'holding': row['holding'], 'blocked': row['blocked'],
                'happened': happened_text(row),
                'actual': actual_reason(body, row), 'replies': replies, 'prompt': prompt}
+        if notes:
+            rec['prompt_notes'] = prompt_notes
         state['records'].append(rec)
         out(f"\n--- {row['t']} ステップ目  {name}  ［{'・'.join(MOMENT_NAMES[m] for m in moments)}］"
             f"  行動: {ACTION_NAMES.get(row['action'], row['action'])}{'（進めなかった）' if row['blocked'] else ''}"
@@ -341,8 +395,9 @@ def one_day(seed, models, dry, max_calls, out, a_energy=1.0):
         out(f"  体に起きたこと: {rec['happened']}")
         out(f"  実際（コードの上で行動を決めたもの）: {rec['actual']}")
         for m in models:
-            took = "" if dry else f"（{replies[m]['seconds']:.0f}秒）"
-            out(f"  {name} の説明［{m}］{took}: {replies[m]['reply']}")
+            for key in ([m, m + NOTES_MARK] if notes else [m]):
+                took = "" if dry else f"（{replies[key]['seconds']:.0f}秒）"
+                out(f"  {name} の説明［{key}］{took}: {replies[key]['reply']}")
 
     rows, t, called_at = [], 0, None
     while True:
@@ -385,6 +440,8 @@ def main():
     ap.add_argument("--seed", type=int, default=None, help="乱数のシード（省くと、時刻から決める）")
     ap.add_argument("--max-calls", type=int, default=14, help="1日に言葉にさせる場面の数の上限")
     ap.add_argument("--a-energy", type=float, default=1.0, help="A の初期エネルギー（0.04 にすると、2歩で倒れる）")
+    ap.add_argument("--notes", action="store_true",
+                    help="同じ場面を、目盛りなし・目盛りあり（自分の体の目盛りを足した文）の2通りで聞く")
     ap.add_argument("--dry", action="store_true", help="LLM を呼ばずに、渡す文だけを記録する")
     ap.add_argument("--reset", action="store_true", help="置き場（memory/）を消して終わる")
     args = ap.parse_args()
@@ -406,10 +463,11 @@ def main():
 
     base = args.seed if args.seed is not None else int(time.time()) % 100000
     models = [m.strip() for m in args.model.split(",") if m.strip()]
-    out(f"say_probe.py  {stamp}  モデル: {'なし（--dry）' if args.dry else '、'.join(models)}  最初のシード: {base}")
+    out(f"say_probe.py  {stamp}  モデル: {'なし（--dry）' if args.dry else '、'.join(models)}  最初のシード: {base}"
+        + ("  目盛りなし・目盛りありの2通り" if args.notes else ""))
     records = []
     for d in range(args.days):
-        records.extend(one_day(base + d, models, args.dry, args.max_calls, out, args.a_energy))
+        records.extend(one_day(base + d, models, args.dry, args.max_calls, out, args.a_energy, args.notes))
     with open(jsonl_path, "w", encoding="utf-8") as f:
         for rec in records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
