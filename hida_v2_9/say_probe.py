@@ -8,6 +8,7 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
 そのステップで体に起きたこと（取った、置いた、進めなかった、など）。
 行動を決めた計算（物ごとの点数、主導層、同期スコア）は渡さない。
 記録には、実際に行動を決めたもの（コードの上での理由）と、LLM の説明を並べて残す。ずれを見るのは人。
+モデルが答えの前に書き出す考え（gemma4 など）は、読む用の記録には入れず、.jsonl の thinking に残す。
 
 言葉にさせる場面（本体ごと）:
   取った      … ボールを取ったステップ
@@ -42,6 +43,7 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
 依存: Python標準ライブラリと、Ollama（--dry のときは不要）
 """
 import io, os, sys, json, time, random, shutil, argparse, contextlib, subprocess, datetime
+import re
 import urllib.request, urllib.error
 
 import hida_unified_v2_9 as h
@@ -87,6 +89,9 @@ def state_text(body):
         lines.append("- 聞こえたこと: 終わりの合図（帰って眠る時間）")
     lines.append("【クオリア（L2）】")
     lines.append(f"- 快・不快: {l2.valence:+.2f}、覚醒: {l2.arousal:+.2f}")
+    prefs = {'red': '赤', 'blue': '青', 'green': '緑', 'yellow': '黄'}
+    lines.append("- 色の好み（生まれつき）: " + "、".join(
+        f"{prefs.get(k, k)} {v:.0%}" for k, v in l2.color_preference.items()))
     lines.append("- " + "、".join(f"{name} {l2.qualia[key]:.0%}" for key, name in QUALIA_NAMES))
     causes = [f"{name}の原因「{l2.get_cause(key)}」" for key, name in QUALIA_NAMES
               if key in l2.causes and l2.get_cause(key)]
@@ -199,6 +204,14 @@ def actual_reason(body, row):
 
 
 CLAUDE_DEFAULT = "claude-fable-5-2"
+THINKING = re.compile(r"Thinking\.\.\.(.*?)\.\.\.done thinking\.", re.DOTALL)
+
+
+def split_thinking(text):
+    """Ollama のモデルが答えの前に書き出す考え（Thinking... 〜 ...done thinking.）を、答えから分ける"""
+    thoughts = [m.strip() for m in THINKING.findall(text)]
+    answer = THINKING.sub("", text).strip()
+    return answer, "\n".join(thoughts)
 
 
 def ask_claude(prompt, model):
@@ -224,11 +237,12 @@ def ask_claude(prompt, model):
 
 
 def ask(prompt, model, dry):
+    """返す値: (答え, 答えの前に書き出した考え, かかった秒)"""
     if dry:
-        return "（--dry のため、LLM は呼んでいない）", 0.0
+        return "（--dry のため、LLM は呼んでいない）", "", 0.0
     t0 = time.time()
     if model.startswith("claude"):
-        return ask_claude(prompt, CLAUDE_DEFAULT if model == "claude" else model), time.time() - t0
+        return ask_claude(prompt, CLAUDE_DEFAULT if model == "claude" else model), "", time.time() - t0
     try:
         result = subprocess.run(["ollama", "run", model, prompt], capture_output=True, text=True,
                                 timeout=180, encoding='utf-8', errors='replace')
@@ -237,7 +251,8 @@ def ask(prompt, model, dry):
         text = "（ollama が見つからない）"
     except subprocess.TimeoutExpired:
         text = "（180秒待っても返事が無かった）"
-    return text, time.time() - t0
+    answer, thoughts = split_thinking(text)
+    return answer, thoughts, time.time() - t0
 
 
 def one_day(seed, models, dry, max_calls, out, a_energy=1.0):
@@ -308,8 +323,8 @@ def one_day(seed, models, dry, max_calls, out, a_energy=1.0):
         prompt = make_prompt(body, row)
         replies = {}
         for m in models:
-            reply, secs = ask(prompt, m, dry)
-            replies[m] = {'reply': reply, 'seconds': round(secs, 1)}
+            reply, thoughts, secs = ask(prompt, m, dry)
+            replies[m] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts}
         rec = {'day': day, 't': row['t'], 'name': name, 'moments': moments, 'action': row['action'],
                'pos': row['pos'], 'holding': row['holding'], 'blocked': row['blocked'],
                'happened': happened_text(row),
