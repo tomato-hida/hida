@@ -4,7 +4,8 @@ say_probe.py
 
 行動は HIDA の計算だけで決まる。LLM は、決まったあとの状態を言葉にするだけで、行動には返らない。
 相手の言葉は、相手にも自分にも聞かせない。
-LLM に渡すのは、その本体の各層の状態（体、クオリア、予測の誤差、記憶）と、いまの行動の名前。
+LLM に渡すのは、その本体の各層の状態（体、クオリア、予測の誤差、記憶）と、いまの行動の名前と、
+そのステップで体に起きたこと（取った、置いた、進めなかった、など）。
 行動を決めた計算（物ごとの点数、主導層、同期スコア）は渡さない。
 記録には、実際に行動を決めたもの（コードの上での理由）と、LLM の説明を並べて残す。ずれを見るのは人。
 
@@ -119,15 +120,31 @@ def state_text(body):
     return "\n".join(lines)
 
 
+def happened_text(row):
+    """このステップで体に起きたこと（体が分かること）。行動を決めた理由は入れない"""
+    done = []
+    if row['event'] == 'grabbed_ball':
+        done.append(f"{COLOR_NAMES.get(row['holding'], row['holding'])}を手に取った")
+    if row['event'] == 'goal_reached':
+        done.append("持っていた物を、ゴールに置いた")
+    if row['blocked']:
+        done.append("進もうとしたが、相手がいて進めなかった")
+    if row['action'] == 'pick_up' and row.get('carrying'):
+        done.append(f"倒れている {row['carrying']} を担いだ")
+    if row['action'] == 'put_down':
+        done.append("担いでいた相手を下ろした")
+    return "、".join(done) if done else "特になし"
+
+
 def make_prompt(body, row):
     action = ACTION_NAMES.get(row['action'], row['action'])
-    extra = "（進もうとしたが、進めなかった）" if row['blocked'] else ""
     return (f"あなたは {body.name} という名前の、探索するロボットです。同じ場所に、もう1体のロボットがいます。\n"
             "下は、いまのあなたの状態です。\n"
             "いま何をしているか、なぜそうしているかを、1人称で、2〜3文で話してください。\n"
             "数値はそのまま言わずに、感じとして言ってください。\n\n"
             f"{state_text(body)}\n\n"
-            f"【いまの行動】\n{action}{extra}\n")
+            f"【いまの行動】\n{action}\n\n"
+            f"【このステップで体に起きたこと】\n{happened_text(row)}\n")
 
 
 def actual_reason(body, row):
