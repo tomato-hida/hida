@@ -252,6 +252,7 @@ def actual_reason(body, row):
 
 CLAUDE_DEFAULT = "claude-fable-5-2"
 NOTES_MARK = "＋目盛り"
+LAST_META = {}   # 直前の Claude の返事の、止まった理由と使ったトークン数（.jsonl に残す）
 THINKING = re.compile(r"Thinking\.\.\.(.*?)\.\.\.done thinking\.", re.DOTALL)
 
 
@@ -275,6 +276,8 @@ def ask_claude(prompt, model):
     try:
         with urllib.request.urlopen(req, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
+        LAST_META.update({'stop_reason': result.get('stop_reason'), 'usage': result.get('usage'),
+                          'kinds': [part.get("type") for part in result.get("content", [])]})
         text = "".join(part.get("text", "") for part in result.get("content", [])
                        if part.get("type") == "text").strip()
         if text:
@@ -291,6 +294,7 @@ def ask_claude(prompt, model):
 
 def ask(prompt, model, dry):
     """返す値: (答え, 答えの前に書き出した考え, かかった秒)"""
+    LAST_META.clear()
     if dry:
         return "（--dry のため、LLM は呼んでいない）", "", 0.0
     t0 = time.time()
@@ -378,10 +382,11 @@ def one_day(seed, models, dry, max_calls, out, a_energy=1.0, notes=False):
         replies = {}
         for m in models:
             reply, thoughts, secs = ask(prompt, m, dry)
-            replies[m] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts}
+            replies[m] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts, 'meta': dict(LAST_META)}
             if notes:
                 reply, thoughts, secs = ask(prompt_notes, m, dry)
-                replies[m + NOTES_MARK] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts}
+                replies[m + NOTES_MARK] = {'reply': reply, 'seconds': round(secs, 1), 'thinking': thoughts,
+                                           'meta': dict(LAST_META)}
         rec = {'day': day, 't': row['t'], 'name': name, 'moments': moments, 'action': row['action'],
                'pos': row['pos'], 'holding': row['holding'], 'blocked': row['blocked'],
                'happened': happened_text(row),
