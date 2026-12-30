@@ -4,5 +4,6 @@ __pycache__/
 *.key
 APIキー.txt
 
-# hida_v2_8/say_probe.py が書く、本体ごとの記憶の置き場
+# say_probe.py が書く、本体ごとの記憶の置き場
 hida_v2_8/memory/
+hida_v2_9/memory/
