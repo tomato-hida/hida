@@ -7,3 +7,4 @@ APIキー.txt
 # say_probe.py が書く、本体ごとの記憶の置き場
 hida_v2_8/memory/
 hida_v2_9/memory/
+hida_v2_10/memory/
