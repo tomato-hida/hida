@@ -1,0 +1,152 @@
+"""
+wide_probe.py
+広い世界（15×15、中は 13×13）で、本体2体を、長い1日で何日も続けて動かす（v2.13）。LLM は使わない。
+
+  世界: ゴール1つ、ボール6つ（赤2・青2・緑2）、充電できる場所2つ。毎朝、ボールは元の場所に置き直される。
+  本体: A は (1, 7)、B は (13, 7) が帰る場所。記憶は、本体ごとの置き場に、眠るときに書く（次の日に続く）。
+  教えること: 回り込む・運ぶ・補給する・充電できる場所の使い方（v2.13 までに教えたこと）、相手を運ぶ先、ゴールの場所。
+              ボールの場所、充電できる場所の場所、地図は教えない（歩き回って見つける）。
+  1日: DAY_LEN ステップ目に終わりの合図。そのあと HOME_TICKS ステップ待つ。2体とも眠るか、時間が来たら終わり。
+
+数えるもの（1日ごと、本体ごと）:
+  届けた数、持っているバッテリーから補給した回数、充電できる場所で満たした回数、休んだ回数、だるさの最大、
+  倒れたか（何ステップ目か）、相手に運ばれたか、眠れたか、朝の時点で覚えていた充電できる場所の数
+
+実行:
+  python3 wide_probe.py                 … 10 系統 × 20 日、1日 300 ステップ
+  python3 wide_probe.py --lines 5 --days 30 --day-len 200
+  python3 wide_probe.py --trace 0       … 系統 0 の1日ごとの記録を、本体ごとに1行ずつ出す
+依存: Python標準ライブラリのみ（hida_unified_v2_13.py と同じフォルダで実行）
+"""
+import io, os, sys, shutil, random, argparse, contextlib, statistics, tempfile
+
+import hida_unified_v2_13 as h
+import test_entrainment_ablation as ab
+import contest_probe as c
+
+PREF = {'red': 1.0, 'blue': 0.3, 'green': 0.3}
+
+
+def mean(xs):
+    xs = [x for x in xs if x is not None]
+    return statistics.mean(xs) if xs else float('nan')
+
+
+def one_day(seed, dirs, day_len, home_ticks, teach_goal=True):
+    ab.clean_persistence()
+    random.seed(seed)
+    with contextlib.redirect_stdout(io.StringIO()):
+        world = h.create_wide_world()
+        bodies = []
+        for i, (name, pos, direction) in enumerate(h.WIDE_STARTS):
+            body = h.HIDA(color_preference=dict(PREF), name=name, memory_dir=dirs[i])
+            body.l1.position, body.l1.direction = list(pos), direction
+            body.l5.ENTRAIN_K = 0.0
+            body.home = tuple(pos)
+            if body.days == 0:
+                for other_name, other_pos, _ in h.WIDE_STARTS:
+                    if other_name != name:
+                        body.teach_carry_place(other_name, other_pos)
+                if teach_goal:
+                    body.l4.found_objects.setdefault(h.WIDE_GOAL, {'name': 'goal', 'color': None, 'rotten': False})
+            world.add_body(body)
+            bodies.append(body)
+    stat = {b.name: {'delivered': 0, 'charges': 0, 'stations': 0, 'rests': 0, 'max_dull': 0.0, 'fell_at': None,
+                     'known_chargers': sum(o.get('name') == 'charger' for o in b.l4.found_objects.values()),
+                     'known_balls': sum(o.get('name') == 'ball' for o in b.l4.found_objects.values()),
+                     'found_charger_at': None, 'blocked': 0, 'moved': 0, 'battery_start': b.l1.battery}
+            for b in bodies}
+
+    def on_step(body, row):
+        s = stat[body.name]
+        s['max_dull'] = max(s['max_dull'], body.l2.qualia['dullness'])
+        s['delivered'] += row['event'] == 'goal_reached'
+        s['rests'] += row['action'] == 'rest'
+        s['charges'] += row['action'] == 'charge' and row.get('charged', False)
+        s['stations'] += row['action'] == 'charge_here'
+        s['blocked'] += row['blocked']
+        s['moved'] += row['pos'] != row['before']['pos']
+        if row['down'] and s['fell_at'] is None:
+            s['fell_at'] = row['t']
+        if s['found_charger_at'] is None and s['known_chargers'] == 0 and \
+                any(o.get('name') == 'charger' for o in body.l4.found_objects.values()):
+            s['found_charger_at'] = row['t']
+
+    t, called = 0, False
+    while True:
+        t += 1
+        c.tick(world, bodies, t, on_step)
+        if not called and t >= day_len:
+            called = True
+            for body in bodies:
+                if not body.down and body.ways_used:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        body.remember_ways()
+                body.call_home()
+        if all(b.asleep for b in bodies) or all(b.asleep or b.down for b in bodies) and \
+                not any(b.carrying is not None for b in bodies) and all(b.down for b in bodies if not b.asleep):
+            break
+        if called and t >= day_len + home_ticks:
+            break
+    for b in bodies:
+        s = stat[b.name]
+        s['slept'] = b.asleep
+        s['down_end'] = b.down and not b.asleep
+        s['energy_end'] = b.l1.energy
+        s['battery_end'] = b.l1.battery
+        s['steps'] = t
+    for b in bodies:
+        stat[b.name]['was_carried'] = any(o.carried_count > 0 for o in bodies if o is not b) and \
+            stat[b.name]['fell_at'] is not None and b.asleep
+    left = sum(o.get('name') == 'ball' for o in world.objects.values())
+    ab.clean_persistence()
+    return stat, left, t
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--lines", type=int, default=10, help="系統の数（最初の日から別々に育てる組）")
+    ap.add_argument("--days", type=int, default=20)
+    ap.add_argument("--day-len", type=int, default=300)
+    ap.add_argument("--home-ticks", type=int, default=150)
+    ap.add_argument("--trace", type=int, default=None, help="この番号の系統の、1日ごとの記録を出す")
+    ap.add_argument("--no-chargers", action="store_true", help="充電できる場所を置かない（比べるため）")
+    args = ap.parse_args()
+    if args.no_chargers:
+        h.WIDE_CHARGERS = ()
+    root = tempfile.mkdtemp(prefix="wide_")
+    days = [[] for _ in range(args.days)]
+    for line in range(args.lines):
+        dirs = [os.path.join(root, f"line{line}", name) for name, _, _ in h.WIDE_STARTS]
+        for d in range(args.days):
+            stat, left, t = one_day(line * 1000 + d, dirs, args.day_len, args.home_ticks)
+            days[d].append((stat, left, t))
+            if args.trace == line:
+                for name, s in stat.items():
+                    end = "眠った" if s['slept'] and not s['was_carried'] else ("運ばれて眠った" if s['slept'] else
+                          ("倒れたまま" if s['down_end'] else "帰れなかった"))
+                    print(f"  {d + 1:2d} 日目 {name}: 届けた {s['delivered']}、歩いた {s['moved']:3d} マス、"
+                          f"弁当 {s['charges']}（朝 {s['battery_start']}）、充電場所 {s['stations']}"
+                          f"（朝に覚えていた {s['known_chargers']}"
+                          + (f"、{s['found_charger_at']} ステップ目に見つけた" if s['found_charger_at'] else "") + "）、"
+                          f"休んだ {s['rests']:2d}、だるさ最大 {s['max_dull']:.2f}、"
+                          + (f"{s['fell_at']} ステップ目に倒れた、" if s['fell_at'] else "") + end)
+    shutil.rmtree(root, ignore_errors=True)
+    print("=" * 110)
+    print(f"広い世界  {args.lines} 系統 × {args.days} 日、1日 {args.day_len} ステップ（合図のあと {args.home_ticks} ステップ待つ）"
+          + ("、充電できる場所なし" if args.no_chargers else ""))
+    print("  数字は、本体1体・1日あたりの平均（眠れた・倒れた・運ばれた は、体の数）。体は 系統 × 2")
+    print("  日  届けた 残ったボール 歩いた  弁当  充電場所  休んだ  だるさ最大  朝に充電場所を知っていた  倒れた  運ばれた  眠れた(自分で)  眠れなかった")
+    for d, runs in enumerate(days):
+        each = [s for stat, _, _ in runs for s in stat.values()]
+        n = len(each)
+        print(f"  {d + 1:2d}  {mean([s['delivered'] for s in each]):5.2f}  {mean([l for _, l, _ in runs]):8.2f}  "
+              f"{mean([s['moved'] for s in each]):6.1f}  {mean([s['charges'] for s in each]):4.2f}  "
+              f"{mean([s['stations'] for s in each]):6.2f}  {mean([s['rests'] for s in each]):6.1f}  "
+              f"{mean([s['max_dull'] for s in each]):8.2f}  {sum(s['known_chargers'] > 0 for s in each):10d}/{n}"
+              f"  {sum(s['fell_at'] is not None for s in each):8d}  {sum(s['was_carried'] for s in each):6d}"
+              f"  {sum(s['slept'] and not s['was_carried'] for s in each):10d}  {sum(not s['slept'] for s in each):10d}")
+
+
+if __name__ == "__main__":
+    main()
