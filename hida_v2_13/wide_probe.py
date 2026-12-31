@@ -16,6 +16,7 @@ wide_probe.py
   python3 wide_probe.py                 … 10 系統 × 20 日、1日 300 ステップ
   python3 wide_probe.py --lines 5 --days 30 --day-len 200
   python3 wide_probe.py --trace 0       … 系統 0 の1日ごとの記録を、本体ごとに1行ずつ出す
+  python3 wide_probe.py --bodies 3      … 本体を3体にする（3体目 C の帰る場所は (7, 13)。世界の物は同じ）
 依存: Python標準ライブラリのみ（hida_unified_v2_13.py と同じフォルダで実行）
 """
 import io, os, sys, shutil, random, argparse, contextlib, statistics, tempfile
@@ -25,6 +26,10 @@ import test_entrainment_ablation as ab
 import contest_probe as c
 
 PREF = {'red': 1.0, 'blue': 0.3, 'green': 0.3}
+# 3体目・4体目の帰る場所（--bodies 3、--bodies 4 のとき）。世界の物の置き方は、2体のときと同じ。
+# C の帰る場所 (7, 13) は、緑のボール (7, 12) の隣になる（A・B は、いちばん近いボールまで 7 歩）
+EXTRA_STARTS = (('C', [7, 13], 'N'), ('D', [7, 1], 'S'))
+STARTS = list(h.WIDE_STARTS)
 
 
 def mean(xs):
@@ -38,13 +43,13 @@ def one_day(seed, dirs, day_len, home_ticks, teach_goal=True):
     with contextlib.redirect_stdout(io.StringIO()):
         world = h.create_wide_world()
         bodies = []
-        for i, (name, pos, direction) in enumerate(h.WIDE_STARTS):
+        for i, (name, pos, direction) in enumerate(STARTS):
             body = h.HIDA(color_preference=dict(PREF), name=name, memory_dir=dirs[i])
             body.l1.position, body.l1.direction = list(pos), direction
             body.l5.ENTRAIN_K = 0.0
             body.home = tuple(pos)
             if body.days == 0:
-                for other_name, other_pos, _ in h.WIDE_STARTS:
+                for other_name, other_pos, _ in STARTS:
                     if other_name != name:
                         body.teach_carry_place(other_name, other_pos)
                 if teach_goal:
@@ -111,13 +116,15 @@ def main():
     ap.add_argument("--home-ticks", type=int, default=150)
     ap.add_argument("--trace", type=int, default=None, help="この番号の系統の、1日ごとの記録を出す")
     ap.add_argument("--no-chargers", action="store_true", help="充電できる場所を置かない（比べるため）")
+    ap.add_argument("--bodies", type=int, default=2, choices=(2, 3, 4), help="本体の数")
     args = ap.parse_args()
     if args.no_chargers:
         h.WIDE_CHARGERS = ()
+    STARTS.extend(EXTRA_STARTS[:args.bodies - 2])
     root = tempfile.mkdtemp(prefix="wide_")
     days = [[] for _ in range(args.days)]
     for line in range(args.lines):
-        dirs = [os.path.join(root, f"line{line}", name) for name, _, _ in h.WIDE_STARTS]
+        dirs = [os.path.join(root, f"line{line}", name) for name, _, _ in STARTS]
         for d in range(args.days):
             stat, left, t = one_day(line * 1000 + d, dirs, args.day_len, args.home_ticks)
             days[d].append((stat, left, t))
@@ -135,17 +142,20 @@ def main():
     print("=" * 110)
     print(f"広い世界  {args.lines} 系統 × {args.days} 日、1日 {args.day_len} ステップ（合図のあと {args.home_ticks} ステップ待つ）"
           + ("、充電できる場所なし" if args.no_chargers else ""))
-    print("  数字は、本体1体・1日あたりの平均（眠れた・倒れた・運ばれた は、体の数）。体は 系統 × 2")
+    print(f"  数字は、本体1体・1日あたりの平均（眠れた・倒れた・運ばれた は、体の数）。体は 系統 × {args.bodies}")
     print("  日  届けた 残ったボール 歩いた  弁当  充電場所  休んだ  だるさ最大  朝に充電場所を知っていた  倒れた  運ばれた  眠れた(自分で)  眠れなかった")
     for d, runs in enumerate(days):
         each = [s for stat, _, _ in runs for s in stat.values()]
         n = len(each)
+        by_name = "  ".join(f"{name} {mean([stat[name]['delivered'] for stat, _, _ in runs]):.2f}" for name, _, _ in STARTS)
+        blocked = mean([s['blocked'] for s in each])
+        tail = f"  ｜ 届けた（本体ごと） {by_name}  ｜ 塞がれた {blocked:.1f}"
         print(f"  {d + 1:2d}  {mean([s['delivered'] for s in each]):5.2f}  {mean([l for _, l, _ in runs]):8.2f}  "
               f"{mean([s['moved'] for s in each]):6.1f}  {mean([s['charges'] for s in each]):4.2f}  "
               f"{mean([s['stations'] for s in each]):6.2f}  {mean([s['rests'] for s in each]):6.1f}  "
               f"{mean([s['max_dull'] for s in each]):8.2f}  {sum(s['known_chargers'] > 0 for s in each):10d}/{n}"
               f"  {sum(s['fell_at'] is not None for s in each):8d}  {sum(s['was_carried'] for s in each):6d}"
-              f"  {sum(s['slept'] and not s['was_carried'] for s in each):10d}  {sum(not s['slept'] for s in each):10d}")
+              f"  {sum(s['slept'] and not s['was_carried'] for s in each):10d}  {sum(not s['slept'] for s in each):10d}" + tail)
 
 
 if __name__ == "__main__":
