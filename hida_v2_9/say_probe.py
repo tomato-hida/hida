@@ -132,6 +132,8 @@ def state_text(body):
         else:
             objs.append(f"{COLOR_NAMES.get(obj.get('color'), obj.get('color'))} {pos}")
     lines.append("- 場所を覚えている物: " + ("、".join(objs) if objs else "なし"))
+    if getattr(body, 'home', None) is not None:
+        lines.append(f"- 帰って眠る場所: {tuple(body.home)}")
     others = [f"{name} を最後に見たのは {o['pos']}、持っていたもの: {COLOR_NAMES.get(o['holding'], o['holding'])}"
               + ("、倒れていた" if o.get('down') else "") + ("、眠っていた" if o.get('asleep') else "")
               for name, o in l4.others.items()]
