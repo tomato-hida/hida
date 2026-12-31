@@ -17,6 +17,8 @@ view_probe.py
   python3 view_probe.py --days 5 --move-every 2 --move-both   … 充電できる場所が、2日ごとに2つとも移る
   python3 view_probe.py --bodies 3
   python3 view_probe.py --memory memory_view  … 記憶をこのフォルダに置いて、次に実行したとき、続きの日から始める
+  python3 view_probe.py --video --days 4 --move-every 2 --move-both   … 録画用の画面（video_日時.html）。
+        開いて、録画を始めてから、スペースキーで再生。1〜3 で速さ、R で最初から。F11 で全画面にすると、枠が入らない
 依存: Python標準ライブラリのみ（hida_unified_v2_17.py と同じフォルダで実行）
 """
 import io, os, json, shutil, random, argparse, datetime, contextlib, tempfile
@@ -39,6 +41,19 @@ HAPPENED = {'grabbed': 'ボールを取った', 'delivered': 'ゴールに届け
 QUALIA = ('dullness', 'urgency', 'fear', 'anger', 'surprise', 'joy', 'curiosity')
 
 
+def errors_of(body):
+    """そのステップの L3 の誤差のうち、画面の字幕に使うもの"""
+    out = []
+    for e in body.last_errors:
+        if e['type'] == 'object_gone':
+            out.append('gone_' + str(e['gone'].get('name')))
+        elif e['type'] == 'new_object' and e['object'].get('name') == 'charger':
+            out.append('new_charger')
+        elif e['type'] == 'other_down':
+            out.append('other_down:' + str(e['other'].get('name')))
+    return out
+
+
 def snapshot(body, stepped):
     l1, l2 = body.l1, body.l2
     last = body.l4.recent[-1] if (stepped and body.l4.recent) else None
@@ -52,6 +67,7 @@ def snapshot(body, stepped):
             'c': body.carrying.name if body.carrying is not None else None,
             'cb': body.carried_by.name if body.carried_by is not None else None,
             'w': body.way, 'lf': body.looking_for,
+            'er': errors_of(body) if stepped else [],
             's': [list(k) for k in l1.sense_buffer.keys()] if stepped else [],
             'm': [[list(p), o.get('name'), o.get('color')] for p, o in body.l4.found_objects.items()]}
 
@@ -112,6 +128,8 @@ def main():
     ap.add_argument("--move-both", action="store_true", help="移る日に、2つとも移る")
     ap.add_argument("--memory", default=None, help="記憶の置き場（このフォルダの中の名前）。付けると、次の実行で続きの日になる")
     ap.add_argument("--out", default=None, help="書き出すファイル名")
+    ap.add_argument("--video", action="store_true",
+                    help="録画用の画面にする（16:9、大きい字幕、見せ場で少し止まる、最初に説明の画面）。video_日時.html に書く")
     args = ap.parse_args()
 
     w.MOVE_BOTH = bool(args.move_both)
@@ -122,8 +140,10 @@ def main():
     for d in range(args.days):
         first = dirs[0] and os.path.exists(os.path.join(dirs[0], "state.json"))
         done = json.load(open(os.path.join(dirs[0], "state.json"), encoding="utf-8")).get('days', 0) if first else 0
+        before = tuple(h.WIDE_CHARGERS) if d > 0 else None
         h.WIDE_CHARGERS = w.chargers_for(args.seed, done, args.move_every)
         days.append(one_day(args.seed * 1000 + done, dirs, args.day_len, args.home_ticks, starts))
+        days[-1]['moved'] = before is not None and tuple(h.WIDE_CHARGERS) != before
         print(f"  {days[-1]['day']} 日目: {len(days[-1]['frames'])} ステップ、"
               + "、".join(f"{n} {e}" for n, e in days[-1]['end'].items()))
     if not args.memory:
@@ -135,8 +155,8 @@ def main():
             'title': f"HIDA v2.17  本体 {args.bodies} 体、中が 13×13 の世界"
                      + (f"、充電できる場所が {args.move_every} 日ごとに{'2つとも' if args.move_both else '片方'}移る" if args.move_every else "")}
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    out = os.path.join(HERE, args.out or f"view_{stamp}.html")
-    html = TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(',', ':')))
+    out = os.path.join(HERE, args.out or f"{'video' if args.video else 'view'}_{stamp}.html")
+    html = (TEMPLATE_VIDEO if args.video else TEMPLATE).replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(',', ':')))
     with open(out, "w", encoding="utf-8") as f:
         f.write(html)
     print(f"書き出した: {os.path.basename(out)}（ブラウザで開く）")
@@ -310,6 +330,185 @@ document.getElementById('mem').onchange=draw;
 document.addEventListener('keydown',e=>{ if(e.key===' '){e.preventDefault();document.getElementById('play').click();}
   if(e.key==='ArrowRight')document.getElementById('next').click(); if(e.key==='ArrowLeft')document.getElementById('prev').click(); });
 setup();
+</script></body></html>
+"""
+
+
+TEMPLATE_VIDEO = r"""<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>HIDA（録画用）</title>
+<style>
+  html,body{margin:0;height:100%;background:#11161b;overflow:hidden;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif}
+  #stage{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform-origin:center center;background:#f4f3ef;color:#1d1d1d;overflow:hidden}
+  #top{position:absolute;left:0;top:0;width:1280px;height:52px;background:#2f3b46;color:#fff;display:flex;align-items:center;justify-content:space-between;box-sizing:border-box;padding:0 22px;font-size:21px}
+  #top b{font-size:24px}
+  #cv{position:absolute;left:18px;top:62px;background:#fff;border-radius:8px}
+  #cap{position:absolute;left:18px;top:650px;width:1244px;height:58px;border-radius:10px;background:#1f2932;color:#fff;font-size:28px;font-weight:bold;display:flex;align-items:center;justify-content:center;gap:12px;box-sizing:border-box;padding:0 16px;white-space:nowrap;overflow:hidden}
+  #cards{position:absolute;left:616px;top:62px;width:646px;display:flex;gap:12px}
+  .card{flex:1;background:#fff;border-radius:10px;padding:12px 14px;box-sizing:border-box;height:578px;border-top:8px solid #999}
+  .card h3{margin:0;font-size:28px;display:flex;justify-content:space-between;align-items:center}
+  .tag{font-size:17px;padding:2px 12px;border-radius:14px;background:#eee;font-weight:normal;color:#333}
+  .act{font-size:22px;font-weight:bold;margin:8px 0 0;min-height:56px;line-height:1.25}
+  .row{margin:5px 0 0}
+  .row .n{display:flex;justify-content:space-between;font-size:18px;color:#333}
+  .row .t{height:14px;background:#e9e7e1;border-radius:7px;overflow:hidden;margin-top:2px;position:relative}
+  .row .f{display:block;height:100%;border-radius:8px}
+  .bat{font-size:26px;letter-spacing:4px}
+  .mem{font-size:16px;color:#555;margin-top:9px;line-height:1.4}
+  #over{position:absolute;left:0;top:0;width:1280px;height:720px;background:#2f3b46;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;z-index:5}
+  #over h1{font-size:54px;margin:0 0 18px}
+  #over p{font-size:27px;margin:8px 0;line-height:1.6}
+  #over .leg{font-size:23px;margin-top:26px;line-height:2.1;color:#dfe6ec}
+  #over .hint{font-size:19px;color:#9fb0bf;margin-top:30px}
+  .sw{display:inline-block;width:20px;height:20px;border-radius:4px;vertical-align:-3px;margin:0 6px 0 18px}
+</style></head><body>
+<div id="stage">
+  <div id="top"><span><b>HIDA</b>　人間の力学で動く NPC の実験</span><span id="clock"></span></div>
+  <canvas id="cv" width="580" height="580"></canvas>
+  <div id="cards"></div>
+  <div id="cap"></div>
+  <div id="over"></div>
+</div>
+<script>
+const D = __DATA__;
+const COL = {A:'#2d6cdf',B:'#e67e22',C:'#8e44ad',D:'#16a085'};
+const BALL = {red:'#e74c3c',blue:'#3498db',green:'#2ecc71',yellow:'#f1c40f'};
+const BN = {red:'赤い',blue:'青い',green:'緑の'};
+const SHOW = [['dullness','だるさ','#7f8c8d'],['urgency','切迫（腹が減った）','#d35400'],['anger','怒り','#c0392b'],['surprise','驚き','#f39c12'],['joy','喜び','#27ae60']];
+let day = 0, t = 0, timer = null, base = 110, phase = 'intro', capText = '', capWho = null, capLeft = 0;
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+const N = D.size, S = cv.width / N;
+const names = Object.keys(D.homes);
+function fit(){ const k = Math.min(window.innerWidth/1280, window.innerHeight/720);
+  document.getElementById('stage').style.transform = 'translate(-50%,-50%) scale('+k+')'; }
+window.addEventListener('resize', fit); fit();
+function frames(){ return D.days[day].frames; }
+
+function over(html){ const o=document.getElementById('over'); o.innerHTML=html; o.style.display='flex'; }
+function hideOver(){ document.getElementById('over').style.display='none'; }
+function intro(){
+  phase='intro';
+  over('<h1>人間の力学で動く NPC の実験</h1>'
+    +'<p>体と感じの数値が動いて、行動が決まります。</p><p>いつ休むか、いつ補給するかは、その数値から出てきます。</p>'
+    +'<p>「腹が減ったら食べる」「倒れている相手は運ぶ」などは、<br>人が子どもに教えるように、最初に教えてあります。</p>'
+    +'<div class="leg"><span style="color:#8fb6ff">▲</span> <span style="color:#ffb776">▲</span> 本体（'+names.join('・')+'）'
+    +'<i class="sw" style="background:#f2c94c"></i>ゴール<i class="sw" style="background:#27ae60"></i>充電できる場所'
+    +'<i class="sw" style="background:#e74c3c;border-radius:50%"></i>ボール<br>ボールを見つけて、ゴールへ届ける。腹が減ったら補給する。疲れたら休む。夕方、家に帰って眠る。</div>'
+    +'<div class="hint">スペースキーで開始　／　1・2・3 で速さ　／　R で最初から</div>');
+}
+function dayCard(next){
+  phase='card';
+  const d=D.days[day]; let lines=[];
+  if(d.moved) lines.push('この朝、充電できる場所が、別の場所へ移っています。本体は、まだ知りません。');
+  if(day>0){ names.forEach(n=>{ const e=D.days[day-1].end[n]; if(e!=='眠った') lines.push(n+' は、きのう'+(e==='倒れたまま'?'倒れたまま':'帰れず')+'、眠れませんでした。<br>きのうのことは覚えていません。手持ちのバッテリーも、空のままです。'); }); }
+  names.forEach(n=>{ if(d.noticed[n]&&d.noticed[n].length) lines.push(n+' は、きのう '+d.noticed[n].join('・')+' を見かけなかった、と気づきました。'); });
+  over('<h1>'+d.day+' 日目</h1>'+lines.map(l=>'<p>'+l+'</p>').join(''));
+  setTimeout(()=>{ if(phase==='card'){ hideOver(); phase='play'; next(); } }, lines.length?(3000+2200*lines.length):1800);
+}
+function ending(){
+  phase='end';
+  over('<h1>おわり</h1><p>HIDA（Human-Inspired Dynamic Architecture）</p><p>github.com/tomato-hida/hida</p>');
+}
+function tri(x,y,dir,color,alpha){
+  const cx=(x+.5)*S, cy=(y+.5)*S, r=S*.38, a={N:-Math.PI/2,E:0,S:Math.PI/2,W:Math.PI}[dir];
+  g.save(); g.globalAlpha=alpha; g.translate(cx,cy); g.rotate(a);
+  g.beginPath(); g.moveTo(r,0); g.lineTo(-r*.8,r*.78); g.lineTo(-r*.45,0); g.lineTo(-r*.8,-r*.78); g.closePath();
+  g.fillStyle=color; g.fill(); g.strokeStyle='#0005'; g.lineWidth=1; g.stroke(); g.restore();
+}
+function captionsFor(i){
+  // そのコマで起きたことを、字幕にする。返す値: [[誰, 文, 見せ場か], ...]
+  const f=frames()[i], p=i>0?frames()[i-1]:null, out=[];
+  names.forEach(n=>{ const b=f.b[n], q=p?p.b[n]:null;
+    b.x.forEach(k=>{
+      if(k==='grabbed') out.push([n,(BN[b.h]||'')+'ボールを取った',false]);
+      if(k==='delivered') out.push([n,'ゴールに届けた',false]);
+      if(k==='charged') out.push([n,'腹が減った。手持ちのバッテリーで補給（あと '+b.b+' 回分）',false]);
+      if(k==='charged_here') out.push([n,'充電できる場所で、満タンにした',true]);
+      if(k==='fell') { if(!q||!q.dn) out.push([n,'エネルギーが尽きて、倒れた',true]); }
+      if(k==='picked_up') out.push([n,'倒れている '+b.c+' を担いだ',true]);
+      if(k==='put_down') out.push([n,'家まで運んで、下ろした',true]);
+      if(k==='rested' && !(q&&q.x.indexOf('rested')>=0)) out.push([n,'だるい。ひと休み',false]);
+    });
+    b.er.forEach(e=>{
+      if(e==='gone_charger') out.push([n,'あるはずの充電場所が、無い',true]);
+      if(e==='new_charger') out.push([n,'充電できる場所を見つけた',true]);
+      if(e==='gone_ball') out.push([n,'あるはずのボールが、無い',false]);
+      if(e.indexOf('other_down:')===0) out.push([n,e.split(':')[1]+' が倒れているのを見つけた',true]);
+    });
+    if(q){
+      if(b.a==='go_to_charger' && q.a!=='go_to_charger') out.push([n,'手持ちが空。覚えている充電場所へ向かう',false]);
+      if(b.a==='search' && q.a!=='search') out.push([n,b.lf+' を探しに行く',true]);
+      if(b.sl && !q.sl) out.push([n,(q.cb?'家に運ばれて、':'家に帰って、')+'眠った',false]);
+    }
+  });
+  if(D.days[day].signal===i+1) out.push([null,'夕方。終わりの合図。家に帰って眠る時間',true]);
+  return out;
+}
+function draw(){
+  const f = frames()[t];
+  g.clearRect(0,0,cv.width,cv.height);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const wall=(x===0||y===0||x===N-1||y===N-1);
+    g.fillStyle=wall?'#4a5560':(f.sig?'#f3efe6':'#fbfaf7'); g.fillRect(x*S,y*S,S,S);
+    g.strokeStyle='#e3e0d8'; g.lineWidth=1; g.strokeRect(x*S+.5,y*S+.5,S-1,S-1);
+  }
+  names.forEach(n=>{ const b=f.b[n]; g.fillStyle=COL[n]; g.globalAlpha=.10;
+    b.s.forEach(c=>{ if(c[0]>0&&c[1]>0&&c[0]<N-1&&c[1]<N-1) g.fillRect(c[0]*S,c[1]*S,S,S); }); g.globalAlpha=1; });
+  names.forEach(n=>{ const h=D.homes[n]; g.strokeStyle=COL[n]; g.lineWidth=4; g.strokeRect(h[0]*S+3,h[1]*S+3,S-6,S-6);
+    g.fillStyle=COL[n]; g.font='bold 12px sans-serif'; g.textAlign='center'; g.fillText('家',(h[0]+.5)*S,h[1]*S+15); });
+  f.o.forEach(o=>{ const x=o[0][0],y=o[0][1];
+    if(o[1]==='goal'){ g.fillStyle='#f2c94c'; g.fillRect(x*S+4,y*S+4,S-8,S-8); g.fillStyle='#6b5200'; g.font='bold 11px sans-serif'; g.textAlign='center'; g.fillText('ゴール',(x+.5)*S,(y+.5)*S+4); }
+    else if(o[1]==='charger'){ g.fillStyle='#27ae60'; g.fillRect(x*S+5,y*S+5,S-10,S-10); g.fillStyle='#fff'; g.font='bold 20px sans-serif'; g.textAlign='center'; g.fillText('⚡',(x+.5)*S,(y+.5)*S+7); }
+    else if(o[1]==='ball'){ g.beginPath(); g.arc((x+.5)*S,(y+.5)*S,S*.26,0,7); g.fillStyle=BALL[o[2]]||'#999'; g.fill(); g.strokeStyle='#0004'; g.lineWidth=1; g.stroke(); }
+  });
+  // 本体が覚えている充電場所（もう無い所も含む）
+  names.forEach((n,i)=>{ f.b[n].m.forEach(m=>{ if(m[1]!=='charger') return; const x=m[0][0],y=m[0][1];
+    g.strokeStyle=COL[n]; g.setLineDash([5,4]); g.lineWidth=2.5; g.beginPath(); g.arc((x+.5)*S,(y+.5)*S,S*.46-i*5,0,7); g.stroke(); g.setLineDash([]); }); });
+  names.forEach(n=>{ const b=f.b[n]; if(b.cb) return; const x=b.p[0], y=b.p[1];
+    if(b.dn){ g.fillStyle='#777'; g.beginPath(); g.arc((x+.5)*S,(y+.5)*S,S*.34,0,7); g.fill(); g.strokeStyle=COL[n]; g.lineWidth=4; g.stroke();
+      g.fillStyle='#fff'; g.font='bold 18px sans-serif'; g.textAlign='center'; g.fillText('×',(x+.5)*S,(y+.5)*S+6); }
+    else tri(x,y,b.d,COL[n],b.sl?0.35:1);
+    g.fillStyle='#111'; g.font='bold 13px sans-serif'; g.textAlign='center'; g.fillText(n+(b.sl?' zz':''),(x+.5)*S,y*S+S-2);
+    if(b.h){ g.beginPath(); g.arc(x*S+S-8,y*S+8,7,0,7); g.fillStyle=BALL[b.h]||'#999'; g.fill(); g.strokeStyle='#000'; g.lineWidth=1; g.stroke(); }
+    if(b.c){ g.fillStyle='#777'; g.beginPath(); g.arc(x*S+8,y*S+8,7,0,7); g.fill(); g.fillStyle='#fff'; g.font='bold 10px sans-serif'; g.fillText(b.c,x*S+8,y*S+12); }
+  });
+  const cards=document.getElementById('cards'); let html='';
+  names.forEach(n=>{ const b=f.b[n];
+    const state=b.sl?'眠っている':(b.dn?'倒れている':(b.cb?(b.cb+' に運ばれている'):(b.gh?'帰る途中':'起きている')));
+    let h='<div class="card" style="border-top-color:'+COL[n]+'"><h3><span style="color:'+COL[n]+'">'+n+'</span><span class="tag">'+state+'</span></h3>';
+    h+='<div class="act">'+(b.sl||b.dn?'　':(D.actions[b.a]||b.a))+'</div>';
+    const bar=(nm,val,col,txt)=>'<div class="row"><div class="n"><span>'+nm+'</span><span>'+txt+'</span></div><div class="t"><span class="f" style="width:'+Math.max(0,Math.min(100,val*100))+'%;background:'+col+'"></span></div></div>';
+    h+=bar('エネルギー',b.e,b.e<0.3?'#c0392b':'#2c3e50',Math.round(b.e*100)+'%');
+    h+='<div class="row"><div class="n"><span>手持ちのバッテリー</span><span class="bat">'+'■'.repeat(b.b)+'□'.repeat(Math.max(0,3-b.b))+'</span></div></div>';
+    SHOW.forEach(q=>{ const v=b.q[D.qualia.indexOf(q[0])]; h+=bar(q[1],v,q[2],Math.round(v*100)+'%'); });
+    h+='<div class="row"><div class="n"><span>気分（不快 ← → 快）</span><span>'+(b.v>=0?'+':'')+b.v.toFixed(2)+'</span></div><div class="t" style="background:linear-gradient(90deg,#f0c9c3,#eee 50%,#c9e6cf)"><span style="position:absolute;left:calc('+((b.v+1)*50)+'% - 2px);top:0;width:4px;height:14px;background:#222"></span></div></div>';
+    const cnt={}; b.m.forEach(m=>{ const k=m[1]==='goal'?'ゴール':(m[1]==='charger'?'充電場所':'ボール'); cnt[k]=(cnt[k]||0)+1; });
+    h+='<div class="mem">場所を覚えている物：'+(Object.keys(cnt).length?Object.entries(cnt).map(e=>e[0]+(e[1]>1?' '+e[1]:'')).join('、'):'なし')+(b.lf?'<br>探している相手：'+b.lf:'')+'</div></div>';
+    html+=h; });
+  cards.innerHTML=html;
+  document.getElementById('clock').textContent=D.days[day].day+' 日目　'+(t+1)+' / '+frames().length+(f.sig?'　夕方':'');
+  const cap=document.getElementById('cap');
+  cap.innerHTML = capText ? ((capWho?'<span style="color:'+COL[capWho]+';filter:brightness(1.6)">'+capWho+'</span>':'')+'<span>'+capText+'</span>') : '';
+}
+function step(){
+  if(phase!=='play') return;
+  const caps=captionsFor(t); let hold=false;
+  if(caps.length){ const pick=caps.find(c=>c[2])||caps[0]; capWho=pick[0]; capText=pick[1]; capLeft=pick[2]?22:12; hold=pick[2]; }
+  else if(capLeft>0){ capLeft--; if(capLeft===0){capText='';capWho=null;} }
+  draw();
+  const delay = hold ? 1500 : base;
+  timer=setTimeout(()=>{
+    if(t<frames().length-1){ t++; step(); }
+    else if(day<D.days.length-1){ day++; t=0; capText=''; dayCard(step); }
+    else ending();
+  }, delay);
+}
+function begin(){ clearTimeout(timer); day=0; t=0; capText=''; dayCard(step); }
+document.addEventListener('keydown',e=>{
+  if(e.key===' '){ e.preventDefault(); if(phase==='intro'||phase==='end') begin(); else if(phase==='play'){ phase='pause'; clearTimeout(timer); } else if(phase==='pause'){ phase='play'; step(); } }
+  if(e.key==='1') base=220; if(e.key==='2') base=110; if(e.key==='3') base=45;
+  if(e.key==='r'||e.key==='R'){ clearTimeout(timer); intro(); }
+});
+intro(); day=0; t=0; draw();
 </script></body></html>
 """
 

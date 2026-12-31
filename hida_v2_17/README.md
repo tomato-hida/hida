@@ -11,7 +11,7 @@
 | ファイル | 内容 |
 |---|---|
 | `hida_unified_v2_17.py` | 実装本体。Python 標準ライブラリのみで動作 |
-| `view_probe.py` | 本体の動きを、画面で見るための HTML を書き出す（中が 13×13 の世界、本体2体）。`view_sample.html` は、その見本（3日分） |
+| `view_probe.py` | 本体の動きを、画面で見るための HTML を書き出す（中が 13×13 の世界、本体2体）。`view_sample.html` は、その見本（3日分）。`--video` を付けると、録画用の画面になる（`video_sample.html` は、その見本。4日分） |
 | `town_probe.py` | 31×31 の世界に、本体 10 体。知り合いの数と、気づく・気づかないを変えて比べる。LLM は使わない |
 | `results_2026-12-31.txt` | `town_probe.py` の実行結果、v2.16 との一致の確認 |
 | `wide_probe.py` ほか | v2.16 までの測定を、v2.17 の本体で実行する版 |
@@ -108,6 +108,7 @@
 ```bash
 python3 view_probe.py                        # 動きを画面で見る。できた view_日時.html を、ブラウザで開く
 python3 view_probe.py --days 5 --move-every 2 --move-both   # 充電できる場所が、2日ごとに2つとも移る
+python3 view_probe.py --video --seed 8 --days 4 --move-every 2 --move-both   # 録画用の画面。開いて、スペースキーで再生
 python3 town_probe.py                        # 5 系統 × 60 日、10 体、知り合い 3 体、気づいて探す（1〜2分）
 python3 town_probe.py --no-notice            # 気づかない（v2.16 と同じ本体）
 python3 town_probe.py --know 99              # 全員が全員を知っている
