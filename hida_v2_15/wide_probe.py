@@ -17,6 +17,7 @@ wide_probe.py
   python3 wide_probe.py --lines 5 --days 30 --day-len 200
   python3 wide_probe.py --trace 0       … 系統 0 の1日ごとの記録を、本体ごとに1行ずつ出す
   python3 wide_probe.py --bodies 3      … 本体を3体にする（3体目 C の帰る場所は (7, 13)。世界の物は同じ）
+  python3 wide_probe.py --move-every 5  … 5日ごとに、充電できる場所の片方が、別の場所へ移る
 依存: Python標準ライブラリのみ（hida_unified_v2_15.py と同じフォルダで実行）
 """
 import io, os, sys, shutil, random, argparse, contextlib, statistics, tempfile
@@ -30,6 +31,27 @@ PREF = {'red': 1.0, 'blue': 0.3, 'green': 0.3}
 # C の帰る場所 (7, 13) は、緑のボール (7, 12) の隣になる（A・B は、いちばん近いボールまで 7 歩）
 EXTRA_STARTS = (('C', [7, 13], 'N'), ('D', [7, 1], 'S'))
 STARTS = list(h.WIDE_STARTS)
+BASE_CHARGERS = tuple(h.WIDE_CHARGERS)
+
+
+def chargers_for(line, day, move_every):
+    """その系統・その日の、充電できる場所（--move-every のとき）。
+
+    move_every 日ごとに、2つのうち片方（交互）が、別の空いたマスへ移る。移る先は、系統と回数で決まるくじ。
+    本体には、何も知らせない。
+    """
+    places = list(BASE_CHARGERS)
+    if not move_every:
+        return tuple(places)
+    taken = set(h.WIDE_BALLS) | {h.WIDE_GOAL} | {tuple(pos) for _, pos, _ in list(h.WIDE_STARTS) + list(EXTRA_STARTS)}
+    for n in range(1, day // move_every + 1):
+        rng = random.Random(line * 7919 + n)
+        while True:
+            cell = (rng.randint(1, 13), rng.randint(1, 13))
+            if cell not in taken and cell not in places:
+                break
+        places[(n - 1) % len(places)] = cell
+    return tuple(places)
 
 
 def mean(xs):
@@ -56,7 +78,11 @@ def one_day(seed, dirs, day_len, home_ticks, teach_goal=True):
                     body.l4.found_objects.setdefault(h.WIDE_GOAL, {'name': 'goal', 'color': None, 'rotten': False})
             world.add_body(body)
             bodies.append(body)
+    real = set(h.WIDE_CHARGERS)
     stat = {b.name: {'delivered': 0, 'charges': 0, 'stations': 0, 'rests': 0, 'max_dull': 0.0, 'fell_at': None,
+                     'stale': sum(o.get('name') == 'charger' and tuple(p) not in real for p, o in b.l4.found_objects.items()),
+                     'right': sum(o.get('name') == 'charger' and tuple(p) in real for p, o in b.l4.found_objects.items()),
+                     'missed_at': None, 'refound_at': None, 'headed': 0,
                      'known_chargers': sum(o.get('name') == 'charger' for o in b.l4.found_objects.values()),
                      'known_balls': sum(o.get('name') == 'ball' for o in b.l4.found_objects.values()),
                      'found_charger_at': None, 'blocked': 0, 'moved': 0, 'battery_start': b.l1.battery}
@@ -70,6 +96,13 @@ def one_day(seed, dirs, day_len, home_ticks, teach_goal=True):
         s['charges'] += row['action'] == 'charge' and row.get('charged', False)
         s['stations'] += row['action'] == 'charge_here'
         s['blocked'] += row['blocked']
+        s['headed'] += row['action'] == 'go_to_charger'
+        if s['missed_at'] is None and any(e['type'] == 'object_gone' and e['gone'].get('name') == 'charger'
+                                          for e in body.last_errors):
+            s['missed_at'] = row['t']          # 覚えていた場所に、充電できる場所が無いと気づいた
+        if s['missed_at'] is not None and s['refound_at'] is None and row['t'] > s['missed_at'] and \
+                any(e['type'] == 'new_object' and e['object'].get('name') == 'charger' for e in body.last_errors):
+            s['refound_at'] = row['t']         # そのあと、新しい場所を見つけた
         s['moved'] += row['pos'] != row['before']['pos']
         if row['down'] and s['fell_at'] is None:
             s['fell_at'] = row['t']
@@ -117,6 +150,8 @@ def main():
     ap.add_argument("--trace", type=int, default=None, help="この番号の系統の、1日ごとの記録を出す")
     ap.add_argument("--no-chargers", action="store_true", help="充電できる場所を置かない（比べるため）")
     ap.add_argument("--bodies", type=int, default=2, choices=(2, 3, 4), help="本体の数")
+    ap.add_argument("--move-every", type=int, default=0,
+                    help="この日数ごとに、充電できる場所の片方（交互）が、別の場所へ移る（0 なら移らない）")
     ap.add_argument("--mood-dull", action="store_true", help="気分に、だるさを入れる（v2.14 で試した切り替え）")
     ap.add_argument("--by-mood", action="store_true", help="やり方を、出来事が終わったときの気分で評価する（v2.14 までと同じ）")
     args = ap.parse_args()
@@ -130,6 +165,8 @@ def main():
     for line in range(args.lines):
         dirs = [os.path.join(root, f"line{line}", name) for name, _, _ in STARTS]
         for d in range(args.days):
+            if not args.no_chargers:
+                h.WIDE_CHARGERS = chargers_for(line, d, args.move_every)
             stat, left, t = one_day(line * 1000 + d, dirs, args.day_len, args.home_ticks)
             days[d].append((stat, left, t))
             if args.trace == line:
@@ -138,7 +175,9 @@ def main():
                           ("倒れたまま" if s['down_end'] else "帰れなかった"))
                     print(f"  {d + 1:2d} 日目 {name}: 届けた {s['delivered']}、歩いた {s['moved']:3d} マス、"
                           f"弁当 {s['charges']}（朝 {s['battery_start']}）、充電場所 {s['stations']}"
-                          f"（朝に覚えていた {s['known_chargers']}"
+                          f"（朝に覚えていた {s['right']} 正しい・{s['stale']} 古い"
+                          + (f"、{s['missed_at']} ステップ目に無いと気づいた" if s['missed_at'] else "")
+                          + (f"、{s['refound_at']} ステップ目に新しい場所を見つけた" if s['refound_at'] else "")
                           + (f"、{s['found_charger_at']} ステップ目に見つけた" if s['found_charger_at'] else "") + "）、"
                           f"休んだ {s['rests']:2d}、だるさ最大 {s['max_dull']:.2f}、"
                           + (f"{s['fell_at']} ステップ目に倒れた、" if s['fell_at'] else "") + end)
@@ -165,6 +204,30 @@ def main():
               f"{mean([s['max_dull'] for s in each]):8.2f}  {sum(s['known_chargers'] > 0 for s in each):10d}/{n}"
               f"  {sum(s['fell_at'] is not None for s in each):8d}  {sum(s['was_carried'] for s in each):6d}"
               f"  {sum(s['slept'] and not s['was_carried'] for s in each):10d}  {sum(not s['slept'] for s in each):10d}" + tail)
+    if args.move_every:
+        by_phase(days, args.move_every)
+
+
+def by_phase(days, move_every):
+    """移った日から数えて何日目か、で分けて数える"""
+    print("-" * 110)
+    print(f"充電できる場所が {move_every} 日ごとに移る。移った日を 0 として、何日目かで分けた数（最初の {move_every} 日＝まだ移っていない日は別）")
+    print("  何日目   体・日  朝に古い場所を覚えていた  無いと気づいた  同じ日に新しい場所を見つけた  倒れた  運ばれた  眠れなかった  届けた  充電場所  弁当")
+    groups = {}
+    for d, runs in enumerate(days):
+        phase = '移る前' if d < move_every else str(d % move_every)
+        groups.setdefault(phase, []).extend(s for stat, _, _ in runs for s in stat.values())
+    for phase, each in groups.items():
+        n = len(each)
+        print(f"  {phase:>5s}  {n:6d}  {sum(s['stale'] > 0 for s in each):14d}  {sum(s['missed_at'] is not None for s in each):12d}"
+              f"  {sum(s['refound_at'] is not None for s in each):18d}  {sum(s['fell_at'] is not None for s in each):12d}"
+              f"  {sum(s['was_carried'] for s in each):6d}  {sum(not s['slept'] for s in each):8d}"
+              f"  {mean([s['delivered'] for s in each]):8.2f}  {mean([s['stations'] for s in each]):6.2f}  {mean([s['charges'] for s in each]):5.2f}")
+    missed = [s for runs in days for stat, _, _ in runs for s in stat.values() if s['missed_at'] is not None]
+    took = [s['refound_at'] - s['missed_at'] for s in missed if s['refound_at'] is not None]
+    print(f"  無いと気づいた {len(missed)} 回のうち、同じ日に新しい場所を見つけた {len(took)} 回"
+          + (f"（気づいてから見つけるまで 平均 {mean(took):.0f} ステップ、いちばん長い {max(took)}）" if took else "")
+          + f"、その日に倒れた {sum(s['fell_at'] is not None for s in missed)} 回")
 
 
 if __name__ == "__main__":
