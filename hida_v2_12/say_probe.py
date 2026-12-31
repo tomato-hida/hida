@@ -64,6 +64,7 @@ import contest_probe as c
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MEMORY = os.path.join(HERE, "memory")
+LOGS = os.path.join(HERE, "logs")       # 記録の置き場（GitHub に上げる。memory/ は上げない）
 MAX_TICKS = 120
 HOME_TICKS = 100
 MOMENT_NAMES = {'grab': '取った', 'gone': '無い', 'blocked': '塞がれた', 'goal': '届けた',
@@ -497,8 +498,9 @@ def main():
         return
     os.chdir(HERE)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = os.path.join(HERE, f"say_log_{stamp}.txt")
-    jsonl_path = os.path.join(HERE, f"say_log_{stamp}.jsonl")
+    os.makedirs(LOGS, exist_ok=True)
+    log_path = os.path.join(LOGS, f"say_log_{stamp}.txt")
+    jsonl_path = os.path.join(LOGS, f"say_log_{stamp}.jsonl")
     log = open(log_path, "w", encoding="utf-8")
 
     def out(text):
@@ -516,7 +518,7 @@ def main():
     with open(jsonl_path, "w", encoding="utf-8") as f:
         for rec in records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    out(f"\n記録: {os.path.basename(log_path)}（読む用）、{os.path.basename(jsonl_path)}（LLM に渡した文も入っている）")
+    out(f"\n記録: logs/{os.path.basename(log_path)}（読む用）、logs/{os.path.basename(jsonl_path)}（LLM に渡した文も入っている）")
     log.close()
 
 
