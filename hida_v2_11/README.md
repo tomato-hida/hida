@@ -89,6 +89,7 @@ python3 body_probe.py                      # 分けない・分けるの比べ�
 python3 say_probe.py --dry                 # 言葉にさせる測定を、LLM を呼ばずに試す
 python3 say_probe.py --notes --model gemma3:4b,gemma4:12b,claude,claude-opus-5-6
 python3 say_probe.py --a-energy 0.35 --dry # A を少ないエネルギーで始める（すぐに補給する場面が出る）
+python3 say_probe.py --min-steps 70 --dry  # 終わりの合図を 70 ステップ目より前には出さない（1日を長くする。補給と休みの場面が出る）
 ```
 
 `say_probe.py` の本体ごとの記憶は、このフォルダの `memory/` に書きます。`hida_v2_9/memory/` の続きにしたいときは、`hida_v2_9/memory` をこのフォルダに写してから実行します。前の版で眠った本体は「切迫したら補給する」を知らないので、起きたときに教えます。

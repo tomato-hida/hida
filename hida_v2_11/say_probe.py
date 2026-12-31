@@ -49,6 +49,7 @@ LLM に渡すのは、その本体の各層の状態（体、クオリア、予�
   python3 say_probe.py --days 3           … 3日分
   python3 say_probe.py --a-energy 0.04    … A を少ないエネルギーで始める（途中で倒れる。B が運ぶ場面になる）
   python3 say_probe.py --notes --model claude … 同じ場面を、目盛りなし・目盛りありの2通りで聞く（呼ぶ回数は2倍）
+  python3 say_probe.py --min-steps 70     … 終わりの合図を 70 ステップ目より前には出さない（1日を長くする。補給や休みの場面が出る）
   python3 say_probe.py --dry              … LLM を呼ばずに、渡す文だけを記録する
   python3 say_probe.py --reset            … 置き場（memory/）を消して、最初の日からやり直す
 依存: Python標準ライブラリと、Ollama（--dry のときは不要）
@@ -327,7 +328,7 @@ def ask(prompt, model, dry):
     return answer, thoughts, time.time() - t0
 
 
-def one_day(seed, models, dry, max_calls, out, a_energy=1.0, notes=False):
+def one_day(seed, models, dry, max_calls, out, a_energy=1.0, notes=False, min_steps=0):
     model = "、".join(models)
     dirs = [os.path.join(MEMORY, name) for name, _, _ in c.STARTS]
     first_day = not all(os.path.exists(os.path.join(d, "state.json")) for d in dirs)
@@ -428,7 +429,7 @@ def one_day(seed, models, dry, max_calls, out, a_energy=1.0, notes=False):
         t += 1
         rows.extend(c.tick(world, bodies, t, on_step))
         delivered = sum(r['event'] == 'goal_reached' for r in rows)
-        if called_at is None and (delivered >= 2 or t >= MAX_TICKS):
+        if called_at is None and ((delivered >= 2 and t >= min_steps) or t >= MAX_TICKS):
             called_at = t
             for body in bodies:
                 if not body.down and body.ways_used:
@@ -466,6 +467,8 @@ def main():
     ap.add_argument("--a-energy", type=float, default=1.0, help="A の初期エネルギー（0.04 にすると、2歩で倒れる）")
     ap.add_argument("--notes", action="store_true",
                     help="同じ場面を、目盛りなし・目盛りあり（自分の体の目盛りを足した文）の2通りで聞く")
+    ap.add_argument("--min-steps", type=int, default=0,
+                    help="終わりの合図を、このステップより前には出さない（1日を長くして、補給や休みの場面を出す）")
     ap.add_argument("--dry", action="store_true", help="LLM を呼ばずに、渡す文だけを記録する")
     ap.add_argument("--reset", action="store_true", help="置き場（memory/）を消して終わる")
     args = ap.parse_args()
@@ -491,7 +494,7 @@ def main():
         + ("  目盛りなし・目盛りありの2通り" if args.notes else ""))
     records = []
     for d in range(args.days):
-        records.extend(one_day(base + d, models, args.dry, args.max_calls, out, args.a_energy, args.notes))
+        records.extend(one_day(base + d, models, args.dry, args.max_calls, out, args.a_energy, args.notes, args.min_steps))
     with open(jsonl_path, "w", encoding="utf-8") as f:
         for rec in records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
