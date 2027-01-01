@@ -230,6 +230,8 @@ v2.11 で補給の場面を言葉にさせると、「切迫していないが�
 
 `hida_v2_17/view_probe.py` で、本体の動きを、ブラウザで見られる1枚の HTML に書き出せます。`--video` を付けると、録画用の画面（字幕つき）になります。見本は `hida_v2_17/view_sample.html` と `hida_v2_17/video_sample.html` です。
 
+動いている所の動画（`video_sample.html` を録画したもの）：https://www.youtube.com/watch?v=ecRbI3HKbQY
+
 ---
 
 ## 8. 残っていること
