@@ -42,6 +42,21 @@ def load():
             r['replies'] = {k: (v if isinstance(v, dict) else {'reply': v}) for k, v in r['replies'].items()}
             rows.append(r)
     rows.sort(key=lambda r: (r['day'], r['t'], r['name']))
+    # あとから同じ文を別のモデルに渡して取った返事（experiments/reask/、say_reask.py）を、同じ場面に足す
+    index = {(r['day'], r['t'], r['name']): r for r in rows}
+    for path in sorted(glob.glob(os.path.join(HERE, 'reask', 'reask_*.jsonl'))):
+        for line in open(path, encoding='utf-8'):
+            x = json.loads(line)
+            r = index.get((x['day'], x['t'], x['name']))
+            if r is None:
+                continue
+            for k, v in x['replies'].items():
+                if v.get('reply'):
+                    r['replies'][k] = v
+                    m = split_key(k)[0]
+                    if m not in MODELS:
+                        MODELS.append(m)
+                        NAMES[m] = m
     return rows
 
 
