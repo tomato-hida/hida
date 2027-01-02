@@ -274,7 +274,7 @@ v2.11 で補給の場面を言葉にさせると、「切迫していないが�
 
 - 第29回（体の話。v2.4〜v2.12）：https://qiita.com/fifthcross/items/b879ac1dcd5f0c2f2c95
 - note「AIと雑談２０　眠れなかったNPCは、次の日も倒れる」（コードを出さない読み物。v2.11 と v2.16〜v2.17 の話）：https://note.com/tomato4/n/n69f9f83bd14b
-- 世界と評価の話（v2.13〜v2.16）：まだ書いていません
+- 第30回（世界と評価の話。v2.13〜v2.16）：https://qiita.com/fifthcross/items/3b9e99e7496f7c9cb927
 - 言葉にさせる測定：まだ書いていません
 
 ---
